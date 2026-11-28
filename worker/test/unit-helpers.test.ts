@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker, {
   classifyUA,
@@ -198,28 +198,66 @@ describe("health endpoint", () => {
     });
   }
 
-  function isoDaysAgo(days: number): string {
-    return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  // Health depends on the UTC hour, so every case pins the clock.
+  const TODAY = "2026-11-08";
+  const YESTERDAY = "2026-11-07";
+
+  function at(time: string) {
+    vi.useFakeTimers({ now: Date.parse(`${TODAY}T${time}Z`), toFake: ["Date"] });
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function health(latest: string) {
+    return worker.fetch(new Request("https://x/api/health"), bucketWithLatest(latest));
   }
 
   it("reports ok for artwork published today", async () => {
-    const res = await worker.fetch(new Request("https://x/api/health"), bucketWithLatest(isoDaysAgo(0)));
+    at("23:59:00");
+    const res = await health(TODAY);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: "ok", stale_days: 0 });
   });
 
-  it("tolerates one day of lag, since the cron runs at 04:00 UTC", async () => {
-    const res = await worker.fetch(new Request("https://x/api/health"), bucketWithLatest(isoDaysAgo(1)));
+  it("accepts yesterday's artwork before the 04:00 UTC run", async () => {
+    at("03:00:00");
+    const res = await health(YESTERDAY);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: "ok", stale_days: 1 });
+  });
+
+  it("still accepts yesterday's artwork while the 10:00 UTC retry can finish", async () => {
+    at("11:59:59");
+    const res = await health(YESTERDAY);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "ok", stale_days: 1 });
+  });
+
+  // Both runs failed, or GitHub stopped scheduling them: the probe has to
+  // page on the day of the miss, not after the following midnight.
+  it("reports stale the same day once the retry window has passed", async () => {
+    at("12:00:00");
+    const res = await health(YESTERDAY);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ status: "stale", date: YESTERDAY, stale_days: 1 });
   });
 
   // The failure this endpoint exists for: the cron silently stopped running,
   // which produces no workflow run and therefore no ntfy notification.
   it("reports stale with a 503 once publishing falls behind", async () => {
-    const res = await worker.fetch(new Request("https://x/api/health"), bucketWithLatest(isoDaysAgo(3)));
+    at("03:00:00");
+    const res = await health("2026-11-05");
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ status: "stale", stale_days: 3 });
+  });
+
+  it("reports stale two days behind even before the morning run", async () => {
+    at("03:00:00");
+    const res = await health("2026-11-06");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ status: "stale", stale_days: 2 });
   });
 
   it("reports unhealthy when nothing has been published", async () => {
@@ -246,7 +284,8 @@ describe("health endpoint", () => {
   });
 
   it("is never cached", async () => {
-    const res = await worker.fetch(new Request("https://x/api/health"), bucketWithLatest(isoDaysAgo(0)));
+    at("12:00:00");
+    const res = await health(TODAY);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
   });
