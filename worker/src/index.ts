@@ -687,6 +687,16 @@ async function serveArchive(
  */
 const FEED_CACHE = "public, max-age=3600";
 
+/**
+ * UTC hour from which /api/health stops accepting yesterday's artwork.
+ *
+ * generate.yml publishes at 04:00 UTC and retries at 10:00. A run is capped at
+ * 20 minutes, and GitHub can start a scheduled run well after its slot, so the
+ * retry gets until 12:00 before a missing publish counts as a failure. Move
+ * this with the cron times.
+ */
+const HEALTH_GRACE_HOUR_UTC = 12;
+
 function feedHeaders(etag: string, lastModifiedMs?: number): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/atom+xml; charset=utf-8",
@@ -1029,6 +1039,9 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     // and a skipped or failed schedule produces no run, so the ntfy hooks in
     // generate.yml never fire. Staleness measured at the serving end catches
     // that, plus R2 write failures and publish bugs, in one probe.
+    //
+    // "ok" means today's artwork is published, or it is still before
+    // HEALTH_GRACE_HOUR_UTC and yesterday's is the newest there can be.
     if (path === "/api/health") {
       let today: string;
       try {
@@ -1046,7 +1059,14 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
       const staleDays = Number.isNaN(publishedMs)
         ? null
         : Math.floor((Date.now() - publishedMs) / 86_400_000);
-      const healthy = staleDays !== null && staleDays <= 1;
+      // Yesterday's artwork is current only until today's had its chance:
+      // the 04:00 UTC run and its 10:00 retry. Past the grace hour it means
+      // today's publish did not happen, and the probe must say so the same
+      // day, not at the following midnight.
+      const healthy =
+        staleDays !== null &&
+        (staleDays <= 0 ||
+          (staleDays === 1 && new Date().getUTCHours() < HEALTH_GRACE_HOUR_UTC));
       return new Response(
         JSON.stringify({ status: healthy ? "ok" : "stale", date: today, stale_days: staleDays }),
         {

@@ -97,7 +97,7 @@ Base URL: `https://bauhaus.cascadiacollections.workers.dev`
 | `GET /api/YYYY-MM-DD.json.sig` | Detached PGP signature over that date's metadata JSON (404 when signing is off) |
 | `GET /api/archive` | The dates that have published artwork, newest first (paginated) |
 | `GET /api/feed.atom` | Atom feed of the newest 30 days, for feed readers |
-| `GET /api/health` | Publish freshness for uptime monitoring — `200` when current, `503` when stale |
+| `GET /api/health` | Publish freshness for uptime monitoring — `200` when today's artwork is published, or before 12:00 UTC while yesterday's is still the newest; `503` otherwise |
 | `POST /api/vitals` | Ingest Web Vitals RUM (Analytics Engine) |
 | `POST /api/err` | Ingest JS error RUM (Analytics Engine) |
 
