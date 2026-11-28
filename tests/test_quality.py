@@ -3,6 +3,8 @@
 import sys
 import types
 
+import numpy as np
+import pytest
 from PIL import Image, ImageDraw, ImageFilter
 
 from quality import (
@@ -176,6 +178,49 @@ class TestAestheticHeuristics:
         assert isinstance(contrast_score(img), float)
         assert colorfulness_score(img) >= 0.0
         assert contrast_score(img) >= 0.0
+
+
+class TestFullFrameScoresInBands:
+    """The scores are read in row bands so a large frame is never held as
+    float32. That must not change what they measure."""
+
+    # Heights below, at, and straddling the band size, including a remainder.
+    SIZES = [(64, 1), (37, 255), (40, 256), (33, 257), (48, 700)]
+
+    @staticmethod
+    def _noise(size: tuple[int, int], mode: str = "RGB") -> Image.Image:
+        w, h = size
+        rng = np.random.default_rng(w * 1000 + h)
+        shape = (h, w, 3) if mode == "RGB" else (h, w)
+        return Image.fromarray(rng.integers(0, 256, shape, dtype=np.uint8), mode)
+
+    @pytest.mark.parametrize("size", SIZES)
+    def test_colorfulness_matches_the_whole_frame_formula(self, size):
+        img = self._noise(size)
+        rgb = np.asarray(img, dtype=np.float64)
+        rg = rgb[..., 0] - rgb[..., 1]
+        yb = 0.5 * (rgb[..., 0] + rgb[..., 1]) - rgb[..., 2]
+        expected = float(np.sqrt(np.mean(rg * rg) + np.mean(yb * yb)))
+
+        assert colorfulness_score(img) == pytest.approx(expected, rel=1e-9)
+
+    @pytest.mark.parametrize("size", SIZES)
+    def test_contrast_matches_the_whole_frame_formula(self, size):
+        img = self._noise(size)
+        expected = float(np.asarray(img.convert("L"), dtype=np.float64).std())
+
+        assert contrast_score(img) == pytest.approx(expected, rel=1e-9, abs=1e-9)
+
+    def test_scores_accept_a_grayscale_image(self):
+        img = self._noise((40, 300), mode="L")
+
+        assert colorfulness_score(img) == pytest.approx(0.0, abs=1e-9)
+        assert contrast_score(img) == pytest.approx(
+            float(np.asarray(img, dtype=np.float64).std()), rel=1e-9,
+        )
+
+    def test_solid_image_has_no_contrast(self):
+        assert contrast_score(_solid_image((90, 90, 90), (50, 600))) == 0.0
 
 
 class TestScoreImage:

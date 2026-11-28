@@ -100,23 +100,58 @@ def check_aspect_ratio(
     return min_ratio <= ratio <= max_ratio
 
 
+# Rows read per step by the full-frame scores below. A published image keeps
+# its source dimensions, which for a museum scan can be tens of megapixels;
+# converting that to float32 in one piece costs several hundred megabytes for a
+# pair of means. A band of this many rows costs a few megabytes at any width.
+_SCORE_BAND_ROWS = 256
+
+
+def _row_bands(image: Image.Image):
+    """Yield *image* as uint8 arrays of at most ``_SCORE_BAND_ROWS`` rows."""
+    w, h = image.size
+    for top in range(0, h, _SCORE_BAND_ROWS):
+        yield np.asarray(image.crop((0, top, w, min(top + _SCORE_BAND_ROWS, h))))
+
+
 def colorfulness_score(image: Image.Image) -> float:
     """Estimate color richness using a lightweight RGB variance heuristic."""
-    rgb = np.asarray(image.convert("RGB"), dtype=np.float32)
-    r = rgb[..., 0]
-    g = rgb[..., 1]
-    b = rgb[..., 2]
+    rgb_image = image if image.mode == "RGB" else image.convert("RGB")
+    sum_rg = 0.0
+    sum_yb = 0.0
+    pixels = 0
+    for band in _row_bands(rgb_image):
+        rgb = band.astype(np.float32)
+        r = rgb[..., 0]
+        g = rgb[..., 1]
+        b = rgb[..., 2]
 
-    rg = r - g
-    yb = 0.5 * (r + g) - b
-    colorfulness = np.sqrt(np.mean(rg * rg) + np.mean(yb * yb))
-    return float(colorfulness)
+        rg = r - g
+        yb = 0.5 * (r + g) - b
+        sum_rg += float(np.sum(rg * rg, dtype=np.float64))
+        sum_yb += float(np.sum(yb * yb, dtype=np.float64))
+        pixels += rg.size
+    if pixels == 0:
+        return 0.0
+    return float(np.sqrt(sum_rg / pixels + sum_yb / pixels))
 
 
 def contrast_score(image: Image.Image) -> float:
     """Estimate perceptual contrast from grayscale standard deviation."""
-    gray = np.asarray(image.convert("L"), dtype=np.float32)
-    return float(gray.std())
+    gray_image = image if image.mode == "L" else image.convert("L")
+    # Gray levels are integers, so the two sums are exact.
+    total = 0
+    total_sq = 0
+    pixels = 0
+    for band in _row_bands(gray_image):
+        gray = band.astype(np.int64)
+        total += int(gray.sum())
+        total_sq += int((gray * gray).sum())
+        pixels += gray.size
+    if pixels == 0:
+        return 0.0
+    mean = total / pixels
+    return float(np.sqrt(max(total_sq / pixels - mean * mean, 0.0)))
 
 
 def aesthetic_score(image: Image.Image, nima: bool = True) -> dict:
