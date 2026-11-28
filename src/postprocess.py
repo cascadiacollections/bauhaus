@@ -52,25 +52,32 @@ def color_harmonize(
     if strength <= 0.0:
         return stylized
 
-    stylized_rgb = stylized.convert("RGB")
-    content_rgb = content.convert("RGB")
+    # A published image keeps its source dimensions, so every full-size copy
+    # made here is tens of megabytes on a large museum scan. convert() copies
+    # even when the mode already matches, and the per-channel split and merge
+    # copied the frame twice more; neither is needed.
+    stylized_rgb = stylized if stylized.mode == "RGB" else stylized.convert("RGB")
+    content_rgb = content if content.mode == "RGB" else content.convert("RGB")
 
     # Resize content to match stylized dimensions for histogram comparison
     if content_rgb.size != stylized_rgb.size:
         content_rgb = content_rgb.resize(stylized_rgb.size, Image.Resampling.LANCZOS)
 
-    # Per-channel histogram matching
-    s_channels = stylized_rgb.split()
-    c_channels = content_rgb.split()
+    # Per-channel histogram matching. An RGB histogram is the three 256-bin
+    # channel histograms end to end, and point() takes the three lookup tables
+    # the same way, so the channels never have to be separated.
+    stylized_hist = stylized_rgb.histogram()
+    content_hist = content_rgb.histogram()
+    del content_rgb
+    lut: list[int] = []
+    for start in range(0, 768, 256):
+        lut.extend(
+            _build_histogram_lut(
+                stylized_hist[start : start + 256], content_hist[start : start + 256],
+            ),
+        )
 
-    matched_channels: list[Image.Image] = []
-    # strict=True: both images are RGB by construction, so a length mismatch
-    # would mean a conversion silently failed rather than a channel to skip.
-    for s_ch, c_ch in zip(s_channels, c_channels, strict=True):
-        lut = _build_histogram_lut(s_ch.histogram(), c_ch.histogram())
-        matched_channels.append(s_ch.point(lut))
-
-    matched = Image.merge("RGB", matched_channels)
+    matched = stylized_rgb.point(lut)
 
     if strength >= 1.0:
         return matched

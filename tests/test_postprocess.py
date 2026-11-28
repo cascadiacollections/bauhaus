@@ -1,5 +1,6 @@
 """Tests for postprocess.py — color harmonization, sharpening, and pipeline."""
 
+import numpy as np
 from PIL import Image
 
 from postprocess import (
@@ -101,6 +102,68 @@ class TestColorHarmonize:
 
 
 # --- sharpen ---
+
+class TestColorHarmonizeMatchesPerChannelReference:
+    """color_harmonize applies the three channel tables in one pass. The result
+    has to be the image the split / match / merge version produced."""
+
+    @staticmethod
+    def _reference(stylized: Image.Image, content: Image.Image, strength: float) -> Image.Image:
+        stylized_rgb = stylized.convert("RGB")
+        content_rgb = content.convert("RGB")
+        if content_rgb.size != stylized_rgb.size:
+            content_rgb = content_rgb.resize(stylized_rgb.size, Image.Resampling.LANCZOS)
+        matched = Image.merge("RGB", [
+            s_ch.point(_build_histogram_lut(s_ch.histogram(), c_ch.histogram()))
+            for s_ch, c_ch in zip(stylized_rgb.split(), content_rgb.split(), strict=True)
+        ])
+        return matched if strength >= 1.0 else Image.blend(stylized_rgb, matched, strength)
+
+    @staticmethod
+    def _photo(seed: int, size: tuple[int, int]) -> Image.Image:
+        rng = np.random.default_rng(seed)
+        w, h = size
+        # Skewed per channel, so the three tables differ from one another.
+        data = np.stack([
+            rng.integers(0, 256, (h, w)) // (channel + 1) + channel * 40
+            for channel in range(3)
+        ], axis=-1).clip(0, 255).astype(np.uint8)
+        return Image.fromarray(data, "RGB")
+
+    def test_same_pixels_at_partial_strength(self):
+        stylized = self._photo(1, (120, 90))
+        content = self._photo(2, (120, 90))
+
+        result = color_harmonize(stylized, content, strength=0.8)
+
+        assert result.tobytes() == self._reference(stylized, content, 0.8).tobytes()
+
+    def test_same_pixels_at_full_strength_and_another_content_size(self):
+        stylized = self._photo(3, (120, 90))
+        content = self._photo(4, (300, 200))
+
+        result = color_harmonize(stylized, content, strength=1.0)
+
+        assert result.tobytes() == self._reference(stylized, content, 1.0).tobytes()
+
+    def test_non_rgb_inputs_are_converted(self):
+        stylized = self._photo(5, (64, 48)).convert("RGBA")
+        content = self._photo(6, (64, 48)).convert("L")
+
+        result = color_harmonize(stylized, content, strength=0.5)
+
+        assert result.mode == "RGB"
+        assert result.tobytes() == self._reference(stylized, content, 0.5).tobytes()
+
+    def test_inputs_are_left_untouched(self):
+        stylized = self._photo(7, (64, 48))
+        content = self._photo(8, (64, 48))
+        before = (stylized.tobytes(), content.tobytes())
+
+        color_harmonize(stylized, content, strength=0.8)
+
+        assert (stylized.tobytes(), content.tobytes()) == before
+
 
 class TestSharpen:
     def test_returns_image(self):
