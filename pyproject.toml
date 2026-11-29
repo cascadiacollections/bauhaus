@@ -22,7 +22,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
-    "ty>=0.0.104",
+    "ty>=0.0.108",
 ]
 
 [tool.uv]
