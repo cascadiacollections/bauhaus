@@ -125,6 +125,72 @@ class Artwork:
         return d
 
 
+# What a record with a missing optional field publishes. These match what the
+# rest of the pipeline already shows for a missing value: the release body and
+# the feed both say "Untitled", the museum fetchers have always said "Unknown
+# artist", and an empty date is how the manifest and the feed mean "unknown"
+# (the feed leaves it out of the credit line).
+UNTITLED = "Untitled"
+UNKNOWN_ARTIST = "Unknown artist"
+UNKNOWN_DATE = ""
+
+# AIC image IDs are UUIDs. They are interpolated into the IIIF URL path, so
+# anything else is refused rather than escaped.
+_AIC_IMAGE_ID = re.compile(r"^[A-Za-z0-9-]+$")
+
+
+class UnusableRecord(ValueError):
+    """A source answered, but with a record that cannot be published.
+
+    Raised at the boundary where a museum's JSON becomes an Artwork. Only
+    required data (an object ID, an image) makes a record unusable; optional
+    fields are normalised by _text instead.
+    """
+
+
+def _text(value: object, default: str) -> str:
+    """Normalise an optional text field from a museum API.
+
+    Null, missing, blank and wrong-typed values become ``default``. A bare
+    number is kept as text (a date of 1889 is still a date).
+    """
+    if isinstance(value, str):
+        return value.strip() or default
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return str(value)
+    return default
+
+
+def _object(value: object, what: str) -> dict:
+    if not isinstance(value, dict):
+        raise UnusableRecord(f"{what} is {type(value).__name__}, not an object")
+    return value
+
+
+def _object_id(value: object, what: str) -> int:
+    # bool is an int subclass; True is not an object ID.
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise UnusableRecord(f"{what} is {value!r}, not an object ID")
+    return value
+
+
+def _http_url(value: object, what: str) -> str:
+    if not isinstance(value, str) or not value.strip().lower().startswith(("https://", "http://")):
+        raise UnusableRecord(f"{what} is {value!r}, not an http(s) URL")
+    return value.strip()
+
+
+def _image_bytes(content: object, what: str) -> bytes:
+    """Require a decodable image, whether or not the quality gate runs."""
+    if not isinstance(content, bytes | bytearray) or not content:
+        raise UnusableRecord(f"{what} is empty")
+    try:
+        open_rgb(bytes(content))
+    except Exception as exc:
+        raise UnusableRecord(f"{what} does not decode as an image ({exc})") from None
+    return bytes(content)
+
+
 def is_safe_title(title: str) -> bool:
     return not NSFW_PATTERN.search(title)
 
@@ -212,33 +278,39 @@ def fetch_met(landscapes_only: bool = True, quality_gate: bool = True) -> Artwor
             search_url = "https://collectionapi.metmuseum.org/public/collection/v1.1/search"
             params = {"departmentId": dept_id, "hasImages": "true",
                       "isPublicDomain": "true", "q": query}
-            total = _get(search_url, params={**params, "limit": 1}, timeout=15).json().get("total") or 0
+            total = _object(
+                _get(search_url, params={**params, "limit": 1}, timeout=15).json(), "Met search",
+            ).get("total") or 0
+            if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+                raise UnusableRecord(f"Met search total is {total!r}")
             if not total:
                 print(f"No Met results for department {dept_id} / '{query}'", file=sys.stderr)
                 continue
 
-            search = _get(
+            search = _object(_get(
                 search_url,
                 params={**params, "offset": random.randrange(total), "limit": 1},
                 timeout=15,
-            ).json()
+            ).json(), "Met search page")
             obj_ids = search.get("objectIDs") or []
             if not obj_ids:
                 print(f"No Met results for department {dept_id} / '{query}'", file=sys.stderr)
                 continue
+            if not isinstance(obj_ids, list):
+                raise UnusableRecord(f"Met objectIDs is {type(obj_ids).__name__}, not a list")
 
-            obj_id = obj_ids[0]
-            obj = _get(
+            obj_id = _object_id(obj_ids[0], "Met objectID")
+            obj = _object(_get(
                 f"https://collectionapi.metmuseum.org/public/collection/v1/objects/{obj_id}",
                 timeout=15,
-            ).json()
+            ).json(), f"Met object {obj_id}")
 
-            img_url = obj.get("primaryImage", "")
-            if not img_url:
+            if not obj.get("primaryImage"):
                 print(f"Met object {obj_id} has no primary image", file=sys.stderr)
                 continue
+            img_url = _http_url(obj["primaryImage"], f"Met object {obj_id} primaryImage")
 
-            title = obj.get("title", "Unknown")
+            title = _text(obj.get("title"), UNTITLED)
             if not is_safe_title(title):
                 print(f"Skipping NSFW: {title}", file=sys.stderr)
                 continue
@@ -247,10 +319,11 @@ def fetch_met(landscapes_only: bool = True, quality_gate: bool = True) -> Artwor
                 continue
 
             img_resp = _get(img_url, timeout=60)
+            image_bytes = _image_bytes(img_resp.content, f"Met object {obj_id} image")
 
             if quality_gate:
                 passed, reason = _check_quality(
-                    img_resp.content, landscape_orientation=landscapes_only,
+                    image_bytes, landscape_orientation=landscapes_only,
                 )
                 if not passed:
                     print(f"Quality gate rejected: {reason} ({title})", file=sys.stderr)
@@ -258,13 +331,17 @@ def fetch_met(landscapes_only: bool = True, quality_gate: bool = True) -> Artwor
 
             return Artwork(
                 title=title,
-                artist=obj.get("artistDisplayName", "Unknown artist"),
-                date=obj.get("objectDate", ""),
+                artist=_text(obj.get("artistDisplayName"), UNKNOWN_ARTIST),
+                date=_text(obj.get("objectDate"), UNKNOWN_DATE),
                 source="met",
                 source_url=f"https://www.metmuseum.org/art/collection/search/{obj_id}",
-                image_bytes=img_resp.content,
-                content_type=img_resp.headers.get("Content-Type", "image/jpeg"),
+                image_bytes=image_bytes,
+                content_type=_text(img_resp.headers.get("Content-Type"), "image/jpeg"),
             )
+        except UnusableRecord as e:
+            # A content rejection like the filters above: it spends a
+            # candidate, not a network attempt, and does not back off.
+            print(f"Skipping unusable Met record: {e}", file=sys.stderr)
         except requests.RequestException as e:
             print(f"Met attempt {network_failures + 1} failed: {e}", file=sys.stderr)
             # The increment at the top of the loop is for a candidate that was
@@ -294,14 +371,24 @@ def fetch_artic(landscapes_only: bool = True, quality_gate: bool = True) -> Artw
                 headers=AIC_HEADERS,
             ).json()
 
-            data = resp.get("data", [])
-            if not data or not data[0].get("image_id"):
-                print(f"No usable AIC artwork on page {page}", file=sys.stderr)
+            data = _object(resp, f"AIC page {page}").get("data") or []
+            if not isinstance(data, list):
+                raise UnusableRecord(f"AIC page {page} data is {type(data).__name__}, not a list")
+            if not data:
+                print(f"No AIC artwork on page {page}", file=sys.stderr)
                 continue
 
-            item = data[0]
-            title = item.get("title", "Unknown")
-            artwork_type = item.get("artwork_type_title", "")
+            item = _object(data[0], f"AIC page {page} artwork")
+            item_id = _object_id(item.get("id"), f"AIC page {page} artwork id")
+            image_id = item.get("image_id")
+            if not image_id:
+                print(f"AIC artwork {item_id} has no image", file=sys.stderr)
+                continue
+            if not isinstance(image_id, str) or not _AIC_IMAGE_ID.match(image_id):
+                raise UnusableRecord(f"AIC artwork {item_id} image_id is {image_id!r}")
+
+            title = _text(item.get("title"), UNTITLED)
+            artwork_type = _text(item.get("artwork_type_title"), "")
 
             if not is_safe_title(title):
                 print(f"Skipping NSFW: {title}", file=sys.stderr)
@@ -317,16 +404,16 @@ def fetch_artic(landscapes_only: bool = True, quality_gate: bool = True) -> Artw
                 print(f"Skipping type '{artwork_type}': {title}", file=sys.stderr)
                 continue
 
-            image_id = item["image_id"]
             # AIC's IIIF server only serves public-domain images up to 843px wide.
             # Larger sizes 307-redirect to 843 for some clients and 403 outright
             # for others (GitHub-hosted runners), so request 843 directly.
             iiif_url = f"https://www.artic.edu/iiif/2/{image_id}/full/843,/0/default.jpg"
             img_resp = _get(iiif_url, timeout=60, headers=AIC_HEADERS)
+            image_bytes = _image_bytes(img_resp.content, f"AIC artwork {item_id} image")
 
             if quality_gate:
                 passed, reason = _check_quality(
-                    img_resp.content, landscape_orientation=landscapes_only,
+                    image_bytes, landscape_orientation=landscapes_only,
                 )
                 if not passed:
                     print(f"Quality gate rejected: {reason} ({title})", file=sys.stderr)
@@ -334,13 +421,15 @@ def fetch_artic(landscapes_only: bool = True, quality_gate: bool = True) -> Artw
 
             return Artwork(
                 title=title,
-                artist=item.get("artist_title") or "Unknown artist",
-                date=item.get("date_display", ""),
+                artist=_text(item.get("artist_title"), UNKNOWN_ARTIST),
+                date=_text(item.get("date_display"), UNKNOWN_DATE),
                 source="artic",
-                source_url=f"https://www.artic.edu/artworks/{item['id']}",
-                image_bytes=img_resp.content,
+                source_url=f"https://www.artic.edu/artworks/{item_id}",
+                image_bytes=image_bytes,
                 content_type="image/jpeg",
             )
+        except UnusableRecord as e:
+            print(f"Skipping unusable AIC record: {e}", file=sys.stderr)
         except requests.RequestException as e:
             print(f"AIC attempt {network_failures + 1} failed: {e}", file=sys.stderr)
             candidates -= 1
@@ -476,13 +565,26 @@ def fetch_artwork(
     if fallback and emergency_fallback and "unsplash" not in chain:
         chain.append("unsplash")
 
+    # The chain's order is fixed by ``source`` alone, so for a given date the
+    # same set of sources being up always settles on the same one.
     errors: list[str] = []
     for name in chain:
         try:
             return _FETCHERS[name](landscapes_only=landscapes_only, quality_gate=quality_gate)
         except RuntimeError as exc:
+            # A fetcher's own "ran out of attempts/candidates" verdict.
             errors.append(f"{name}: {exc}")
-            if name != chain[-1]:
-                print(f"Source '{name}' produced nothing — falling back.", file=sys.stderr)
+            reason = str(exc)
+        except Exception as exc:
+            # Anything else is a record or response shape the validation did
+            # not anticipate. It costs this source, not the day: the other
+            # museum still gets its turn. KeyboardInterrupt and SystemExit are
+            # not Exceptions and still stop the run.
+            reason = f"{type(exc).__name__}: {exc}"
+            errors.append(f"{name}: {reason}")
+        if name != chain[-1]:
+            print(f"Source '{name}' failed ({reason}) — falling back.", file=sys.stderr)
 
+    # Nothing is published from here: main() lets this propagate and the run
+    # fails before style transfer or upload.
     raise RuntimeError("Every source failed — " + "; ".join(errors))

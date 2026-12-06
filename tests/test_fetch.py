@@ -549,3 +549,184 @@ class TestSourceFallback:
             result = fetch_artwork("unsplash", emergency_fallback=True)
         assert result.source == "met"
         assert unsplash.call_count == 1
+
+
+def _tiny_jpeg() -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", (8, 8), (40, 90, 140)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def _resp(payload: Any = None, content: bytes = b"") -> MagicMock:
+    """A response whose .json() returns ``payload`` and whose body is ``content``."""
+    resp = MagicMock()
+    resp.json.return_value = payload
+    resp.content = content
+    resp.headers = {"Content-Type": "image/jpeg"}
+    return resp
+
+
+class TestMalformedRecords:
+    """A malformed museum record is normalised or skipped, never a crash.
+
+    Neither API has been seen doing most of this, but AIC does send null
+    titles and dates. Before validation a null or non-string title reached
+    the NSFW regex and raised TypeError, which fetch_artwork did not catch, so
+    the run died instead of trying the other museum.
+    """
+
+    @staticmethod
+    def _met(obj: Any, image: bytes | None = None) -> list[MagicMock]:
+        """The four responses one Met candidate consumes: total, page, object, image."""
+        search = _resp({"total": 1, "objectIDs": [7]})
+        return [search, search, _resp(obj), _resp(content=image if image is not None else _tiny_jpeg())]
+
+    @staticmethod
+    def _aic(item: Any, image: bytes | None = None) -> list[MagicMock]:
+        """The two responses one AIC candidate consumes: listing, IIIF image."""
+        return [_resp({"data": [item]}), _resp(content=image if image is not None else _tiny_jpeg())]
+
+    def test_met_null_title_and_date_are_normalised(self):
+        obj = {"title": None, "primaryImage": "https://images.example/7.jpg",
+               "artistDisplayName": None, "objectDate": None}
+        with patch("fetch._get", side_effect=self._met(obj)):
+            art = fetch.fetch_met(quality_gate=False)
+        assert art.title == "Untitled"
+        assert art.artist == "Unknown artist"
+        assert art.date == ""
+        assert art.source_url.endswith("/7")
+
+    def test_aic_null_title_and_date_are_normalised(self):
+        item = {"id": 3, "title": None, "artist_title": None, "date_display": None,
+                "image_id": "abc-123", "artwork_type_title": None}
+        with patch("fetch._get", side_effect=self._aic(item)):
+            art = fetch.fetch_artic(quality_gate=False)
+        assert art.title == "Untitled"
+        assert art.artist == "Unknown artist"
+        assert art.date == ""
+        assert art.source_url == "https://www.artic.edu/artworks/3"
+
+    def test_blank_title_is_untitled(self):
+        item = {"id": 3, "title": "   ", "image_id": "abc"}
+        with patch("fetch._get", side_effect=self._aic(item)):
+            assert fetch.fetch_artic(quality_gate=False).title == "Untitled"
+
+    def test_wrong_typed_optional_fields_are_normalised(self):
+        obj = {"title": {"en": "River"}, "primaryImage": "https://images.example/7.jpg",
+               "artistDisplayName": ["A", "B"], "objectDate": 1889}
+        with patch("fetch._get", side_effect=self._met(obj)):
+            art = fetch.fetch_met(quality_gate=False)
+        assert art.title == "Untitled"
+        assert art.artist == "Unknown artist"
+        assert art.date == "1889"
+
+    def test_met_record_without_usable_image_url_is_skipped(self):
+        """Missing, null, non-string and non-http image URLs are all unusable."""
+        good = {"title": "River", "primaryImage": "https://images.example/7.jpg"}
+        search = _resp({"total": 1, "objectIDs": [7]})
+        responses = []
+        for bad in ({"title": "River"}, {"primaryImage": None}, {"primaryImage": 42},
+                    {"primaryImage": "file:///etc/passwd"}):
+            responses += [search, search, _resp(bad)]
+        responses += self._met(good)
+        with patch("fetch._get", side_effect=responses) as get, \
+             patch("fetch.time.sleep") as sleep:
+            art = fetch.fetch_met(quality_gate=False)
+        assert art.title == "River"
+        assert sleep.call_count == 0  # content rejections, not network failures
+        assert all("passwd" not in str(c.args[0]) for c in get.call_args_list)
+
+    def test_aic_record_without_usable_image_id_is_skipped(self):
+        responses = []
+        for bad in ({"id": 1, "image_id": None}, {"id": 1}, {"id": 1, "image_id": 99},
+                    {"id": 1, "image_id": "../../evil"}):
+            responses.append(_resp({"data": [bad]}))
+        responses += self._aic({"id": 2, "title": "Harbor", "image_id": "good-id"})
+        with patch("fetch._get", side_effect=responses) as get:
+            art = fetch.fetch_artic(quality_gate=False)
+        assert art.title == "Harbor"
+        assert all("evil" not in str(c.args[0]) for c in get.call_args_list)
+
+    def test_wrong_typed_required_fields_are_skipped(self):
+        """Structure the parser cannot trust is a skipped candidate, not a crash."""
+        responses = [
+            _resp(["not", "an", "object"]),          # listing is not an object
+            _resp({"data": {"id": 1}}),              # data is not a list
+            _resp({"data": ["not-an-object"]}),      # item is not an object
+            _resp({"data": [{"id": "1", "image_id": "abc"}]}),  # id is not an int
+            _resp({"data": [{"id": True, "image_id": "abc"}]}),  # bool is not an id
+        ]
+        responses += self._aic({"id": 2, "title": "Harbor", "image_id": "abc"})
+        with patch("fetch._get", side_effect=responses):
+            assert fetch.fetch_artic(quality_gate=False).source_url.endswith("/2")
+
+    def test_met_wrong_typed_search_is_skipped(self):
+        responses = [_resp({"total": "lots"}),
+                     _resp({"total": 1}), _resp({"total": 1, "objectIDs": ["x/../1"]})]
+        responses += self._met({"title": "River", "primaryImage": "https://images.example/7.jpg"})
+        with patch("fetch._get", side_effect=responses):
+            assert fetch.fetch_met(quality_gate=False).title == "River"
+
+    def test_empty_or_undecodable_image_is_skipped_without_quality_gate(self):
+        """The quality gate is optional; a broken image never is."""
+        item = {"id": 2, "title": "Harbor", "image_id": "abc"}
+        responses = self._aic(item, image=b"") + self._aic(item, image=b"<html>") + self._aic(item)
+        with patch("fetch._get", side_effect=responses) as get:
+            art = fetch.fetch_artic(quality_gate=False)
+        assert art.image_bytes == _tiny_jpeg()
+        assert get.call_count == 6
+
+    def test_source_that_only_sends_malformed_records_runs_out(self):
+        with patch("fetch._get", return_value=_resp({"data": [{"id": 1, "image_id": None}]})), \
+             pytest.raises(RuntimeError, match="candidate artworks were rejected"):
+            fetch.fetch_artic(quality_gate=False)
+
+
+class TestFallbackOnSourceErrors:
+    @staticmethod
+    def _artwork(source: str) -> Artwork:
+        return Artwork(title="Landscape", artist="Anon", date="1880", source=source,
+                       source_url="https://example.invalid/1", image_bytes=b"jpeg")
+
+    def test_one_source_raising_falls_back_to_the_other(self, capsys):
+        met = MagicMock(side_effect=TypeError("expected string or bytes-like object"))
+        artic = MagicMock(return_value=self._artwork("artic"))
+        with patch.dict(fetch._FETCHERS, {"met": met, "artic": artic}):
+            assert fetch_artwork("met").source == "artic"
+        err = capsys.readouterr().err
+        assert "met" in err and "TypeError" in err
+
+    def test_unexpected_error_in_the_real_fetcher_falls_back(self):
+        """A failure validation did not anticipate still costs only that source."""
+        met_obj = _resp()
+        met_obj.json.side_effect = KeyError("boom")
+        search = _resp({"total": 1, "objectIDs": [7]})
+        artic = MagicMock(return_value=self._artwork("artic"))
+        with patch("fetch._get", side_effect=[search, search, met_obj]), \
+             patch.dict(fetch._FETCHERS, {"artic": artic}):
+            assert fetch_artwork("met").source == "artic"
+
+    def test_both_sources_failing_fails_the_run_clearly(self):
+        met = MagicMock(side_effect=KeyError("primaryImage"))
+        artic = MagicMock(side_effect=RuntimeError("Failed to fetch from AIC after 10 attempts"))
+        with patch.dict(fetch._FETCHERS, {"met": met, "artic": artic}), \
+             pytest.raises(RuntimeError, match="Every source failed") as exc:
+            fetch_artwork("met")
+        assert "met: KeyError" in str(exc.value)
+        assert "artic: Failed to fetch from AIC" in str(exc.value)
+
+    def test_keyboard_interrupt_is_not_swallowed(self):
+        met = MagicMock(side_effect=KeyboardInterrupt)
+        artic = MagicMock(return_value=self._artwork("artic"))
+        with patch.dict(fetch._FETCHERS, {"met": met, "artic": artic}), \
+             pytest.raises(KeyboardInterrupt):
+            fetch_artwork("met")
+
+    def test_same_availability_gives_the_same_source(self):
+        """Fallback order is fixed, so a given date and outage pick the same museum."""
+        for _ in range(3):
+            met = MagicMock(side_effect=ValueError("bad record"))
+            artic = MagicMock(return_value=self._artwork("artic"))
+            with patch.dict(fetch._FETCHERS, {"met": met, "artic": artic}):
+                assert fetch_artwork("met").source == "artic"
+            assert artic.call_count == 1
