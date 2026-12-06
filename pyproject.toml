@@ -22,10 +22,17 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
-    "ty>=0.0.108",
+    # Locked here so CI lints with a known version (uv run --only-group dev),
+    # not whatever `uvx ruff` resolves to on the day.
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
 ]
 
 [tool.uv]
+# A range, not an exact pin: Dependabot runs its own uv and refuses to update
+# anything when required-version excludes it. CI and the Dockerfile pin the
+# exact version.
+required-version = ">=0.13.13,<0.14"
 # torch depends on setuptools with no upper or lower bound, which let the
 # resolver settle on 81.0.0 (PYSEC-2026-3447). Constrain it forward without
 # making setuptools a direct dependency.
