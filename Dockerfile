@@ -1,4 +1,4 @@
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 # uv pinned by tag and digest (Dependabot's docker ecosystem bumps both); the
 # same 0.13 line as CI and pyproject.toml's required-version.
