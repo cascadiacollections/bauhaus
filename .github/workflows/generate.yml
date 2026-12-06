@@ -21,7 +21,7 @@ on:
         default: auto
         options: [auto, github-hosted, self-hosted]
   schedule:
-    - cron: '0 4 * * *'   # 4 AM UTC (8 PM PT prev day) — off-peak
+    - cron: '0 4 * * *'   # 4 AM UTC (8 PM PST / 9 PM PDT prev day) — off-peak
     # Retry, not a second publish. Scheduled runs pass --skip-if-published, so
     # this exits 0 in seconds on any day the 04:00 run already published. It
     # exists for the days that one *failed*: a failed run leaves the date with
@@ -170,9 +170,9 @@ jobs:
           # Empty unless the dispatch input is checked; ${VAR:+--overwrite}
           # then expands to nothing, so scheduled runs never pass the flag.
           OVERWRITE: ${{ inputs.overwrite && '1' || '' }}
-          # Scheduled runs only. A dispatch after 17:00 PT lands on tomorrow's
-          # UTC date, so the next morning's cron finds the day already
-          # published — a no-op, not a fault, and it must not go red or page.
+          # Scheduled runs only. A dispatch after 00:00 UTC (16:00 PST,
+          # 17:00 PDT) lands on tomorrow's UTC date, so the next morning's
+          # cron finds the day already published — a no-op, not a fault, and it must not go red or page.
           # A manual dispatch that collides still fails loudly: there the
           # operator asked for a publish and did not get one.
           SKIP_IF_PUBLISHED: ${{ github.event_name == 'schedule' && '1' || '' }}

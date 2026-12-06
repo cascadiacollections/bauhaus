@@ -54,7 +54,7 @@ Automate it with a cron job, Task Scheduler, or systemd timer to get fresh art o
 ## How it works
 
 ```
-GitHub Actions (daily, 4 AM UTC / 8 PM PT; retried at 10 AM UTC)
+GitHub Actions (daily, 4 AM UTC / 8 PM PST, 9 PM PDT; retried at 10 AM UTC)
   1. Fetch CC0 landscape from Met/AIC (falling back to the other collection
      if one comes up empty; or a photo from Unsplash on demand)
   2. Pick curated style ref (Monet, Hokusai, Cezanne, Turner, ...)
@@ -109,7 +109,7 @@ All `GET` endpoints also support `HEAD` — returns the same response headers (i
 |-----------------|----------------|
 | `/api/today*` | `public, max-age=300, s-maxage=3600, stale-while-revalidate=604800` — short browser TTL since "today" rolls over daily; the edge TTL stays below the 24h publish interval so a PoP cannot serve yesterday's artwork past the next run |
 | `/api/archive` | Same as `/api/today*` — the index gains an entry every morning, so it cannot be immutable |
-| `/api/feed.atom` | `public, max-age=3600` with a strong `ETag` and `Last-Modified`; conditional requests get a `304` from the `dates.json` index alone |
+| `/api/feed.atom` | `public, max-age=3600` with a strong `ETag` and `Last-Modified`; an `If-None-Match` request gets its `304` from the `dates.json` index alone (`If-Modified-Since` also reads the newest day's metadata) |
 | `/api/YYYY-MM-DD*` | `public, max-age=31536000, s-maxage=31536000, immutable` — safe because publishing is write-once: the repo uses GitHub immutable releases, so a published date can never be rewritten (`--overwrite` fails with an explanation). Each day is assembled as a draft and published as the last step; the check runs before the fetch, before the draft, and again just before publishing |
 
 ### Archive index
@@ -159,7 +159,7 @@ Fetch each date's metadata or image with the regular endpoints:
 ```bash
 BASE=https://bauhaus.cascadiacollections.workers.dev
 for date in $(curl -s "$BASE/api/archive?limit=5" | jq -r '.dates[]'); do
-  curl -s "$BASE/api/$date.json" | jq -r '"\(.date)  \(.title) — \(.artist)"'
+  curl -s "$BASE/api/$date.json" | jq -r '"\(.published_date)  \(.title) — \(.artist)"'
 done
 ```
 
