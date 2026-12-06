@@ -81,8 +81,8 @@ def utc_today() -> date:
 
     The publish date must never depend on the runner's local timezone. Hosted
     runners are UTC, but generate.yml can route to a self-hosted runner whose
-    local clock is Pacific time: a PT-evening run (including 8 PM PT, the time
-    the README advertises) would compute *yesterday's* date there, overwrite
+    local clock is Pacific time: a PT-evening run (including 8 PM PST / 9 PM
+    PDT, the time the README advertises) would compute *yesterday's* date there, overwrite
     the previous day's release, and rewind latest.json.
     """
     return datetime.now(UTC).date()
