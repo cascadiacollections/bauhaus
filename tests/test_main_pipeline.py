@@ -311,3 +311,45 @@ class TestGpgGating:
             main_mod.main()
         assert h.upload.call_count == 1
         assert h.upload.call_args.kwargs["metadata_sig"] is None
+
+
+class TestRunDateConsistency:
+    """Everything a run publishes must belong to the one date it captured."""
+
+    def test_style_follows_the_run_date_across_utc_midnight(self):
+        """A run that starts at 23:59 UTC on 2026-12-31 publishes as 2026-12-31.
+
+        The fetch can take minutes (retries back off up to 20 s each), so the
+        clock may read 2027-01-01 by the time the style is picked. The style
+        rotation must still use the run's date, or the day's style is decided
+        by how long the museum took to answer.
+        """
+        real_pick_style = main_mod.pick_style
+        run_date, next_day = date(2026, 12, 31), date(2027, 1, 1)
+        styles = main_mod.load_styles_manifest()
+        expected = styles[run_date.timetuple().tm_yday % len(styles)]["title"]
+        assert expected != styles[next_day.timetuple().tm_yday % len(styles)]["title"]
+
+        with _Harness([]) as h:
+            # The first read is the run date; every later read is past midnight.
+            main_mod.utc_today.side_effect = [run_date] + [next_day] * 10
+            main_mod.pick_style.side_effect = real_pick_style
+            main_mod.main()
+
+        metadata = h.upload.call_args.args[2]
+        assert h.upload.call_args.kwargs["today"] == run_date
+        assert metadata["style_title"] == expected
+
+    def test_manifest_lists_the_stripped_jpeg_without_other_variants(self, tmp_path):
+        """MEMORY_PROFILE=low-memory turns variants off but keeps --strip on.
+
+        The stripped JPEG is still generated and published, so the manifest
+        (the srcset helper) must still list it.
+        """
+        with _Harness(["--no-variants"]) as h, patch.object(main_mod, "OUTPUT_DIR", tmp_path):
+            main_mod.main()
+
+        manifest = h.upload.call_args.kwargs["manifest"]
+        assert h.upload.call_args.kwargs["stripped_bytes"]
+        formats = [v["format"] for v in manifest["variants"]]
+        assert "stripped-jpeg" in formats

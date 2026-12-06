@@ -257,8 +257,13 @@ def load_styles_manifest() -> list[dict]:
     return json.loads(manifest.read_text())
 
 
-def pick_style(mode: str) -> tuple[Image.Image, dict]:
-    """Pick a style reference image. Returns (PIL Image, metadata dict)."""
+def pick_style(mode: str, today: date | None = None) -> tuple[Image.Image, dict]:
+    """Pick a style reference image. Returns (PIL Image, metadata dict).
+
+    Curated mode rotates by ``today``'s day of year. main() passes the date it
+    captured for the run: reading the clock again here let a run that started
+    before midnight UTC publish under one date with the next date's style.
+    """
     if mode == "random":
         # Fetch a second CC0 painting from a random source
         source = random.choice(["met", "artic"])
@@ -276,7 +281,7 @@ def pick_style(mode: str) -> tuple[Image.Image, dict]:
     if not styles:
         raise RuntimeError("No styles found in styles.json and STYLE_MODE=curated")
 
-    idx = utc_today().timetuple().tm_yday % len(styles)
+    idx = (today or utc_today()).timetuple().tm_yday % len(styles)
     style_info = styles[idx]
 
     style_path = STYLES_DIR / style_info["filename"]
@@ -514,7 +519,7 @@ def main():
     # 2. Pick style reference
     t = time.perf_counter()
     print(f"Picking style reference (mode={style_mode})...")
-    style_img, style_meta = pick_style(style_mode)
+    style_img, style_meta = pick_style(style_mode, today)
     record_timing("pick_style", t)
     print(f"  Style: {style_meta.get('style_title', 'unknown')}")
 
@@ -649,7 +654,12 @@ def main():
 
     # Build manifest with aspect_ratio and all variants
     w, h = stylized.size
-    manifest = build_manifest(metadata, w, h, len(stylized_bytes), variants, today_str)
+    # List what upload() publishes: an explicit stripped_bytes replaces the
+    # variant copy, and is published even when variants are off (low-memory).
+    published_variants = dict(variants)
+    if stripped_bytes is not None:
+        published_variants["stripped.jpg"] = stripped_bytes
+    manifest = build_manifest(metadata, w, h, len(stylized_bytes), published_variants, today_str)
 
     # Finalize metadata once and reuse the exact same bytes for signing + upload.
     prepared_metadata = prepare_metadata_for_upload(metadata, today=today)
