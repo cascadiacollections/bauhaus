@@ -35,7 +35,7 @@ jobs:
       ACTIONLINT_VERSION: 1.7.7
       ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install actionlint
         run: |
@@ -68,10 +68,11 @@ jobs:
           apt-get install -y --no-install-recommends git ca-certificates
           rm -rf /var/lib/apt/lists/*
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: "0.13.13"
           enable-cache: true
 
       # --locked, not --frozen: --frozen only skips re-locking, it does not
@@ -103,11 +104,12 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # uv provisions the interpreter itself — no separate setup-python step.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: "0.13.13"
           enable-cache: true
           python-version: '3.14'
 
@@ -132,11 +134,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # On release day uv's managed builds may still point at an RC. Require
       # a final release from setup-python instead of silently testing an RC.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: setup-python
         continue-on-error: true
         with:
@@ -154,6 +156,7 @@ jobs:
         if: steps.interpreter.outcome == 'success'
         continue-on-error: true
         with:
+          version: "0.13.13"
           enable-cache: true
 
       # Test the checked-in dependency set with published wheels. Compiling
@@ -210,15 +213,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: "0.13.13"
           enable-cache: true
           python-version: '3.14'
 
+      # The ruff locked in uv.lock's dev group, without installing torch.
       - name: Ruff
-        run: uvx ruff check --output-format=github .
+        run: uv run --locked --only-group dev ruff check --output-format=github .
 
       # pip-audit with no target audits its OWN environment and reports a
       # confident all-clear. It has to be pointed at the project's resolved
@@ -226,14 +231,14 @@ jobs:
       - name: Audit dependencies
         run: |
           uv export --format requirements-txt --no-hashes --no-emit-project -o requirements-audit.txt
-          uvx pip-audit -r requirements-audit.txt --progress-spinner off
+          uvx pip-audit@2.10.1 -r requirements-audit.txt --progress-spinner off
 
   podman:
     name: Podman smoke
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build container image
         run: podman build -t bauhaus:test .
       - name: Run dry-run smoke
@@ -244,12 +249,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: worker
           sparse-checkout-cone-mode: true
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm

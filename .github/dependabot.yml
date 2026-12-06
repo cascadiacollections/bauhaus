@@ -27,6 +27,16 @@ updates:
     groups:
       python:
         patterns: ["*"]
+  # The Dockerfile's base image and its pinned uv image.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      docker:
+        patterns: ["*"]
   - package-ecosystem: "npm"
     directory: "/worker"
     schedule:
