@@ -330,10 +330,12 @@ class TestRunDateConsistency:
         expected = styles[run_date.timetuple().tm_yday % len(styles)]["title"]
         assert expected != styles[next_day.timetuple().tm_yday % len(styles)]["title"]
 
-        with _Harness([]) as h:
-            # The first read is the run date; every later read is past midnight.
-            main_mod.utc_today.side_effect = [run_date] + [next_day] * 10
-            main_mod.pick_style.side_effect = real_pick_style
+        # The first clock read is the run date; every later one is past midnight.
+        with (
+            _Harness([]) as h,
+            patch.object(main_mod, "utc_today", side_effect=[run_date] + [next_day] * 10),
+            patch.object(main_mod, "pick_style", real_pick_style),
+        ):
             main_mod.main()
 
         metadata = h.upload.call_args.args[2]
