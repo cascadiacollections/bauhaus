@@ -1,4 +1,13 @@
-FROM python:3.15-slim
+# The supported generation interpreter. CI, the generate workflows, mise, and
+# .python-version all pin 3.14; the 3.15 CI job is a report-only probe.
+# UV_PYTHON_PREFERENCE=only-system below means this tag is the interpreter
+# `uv run --script models/download_models.py` builds h5py for, and h5py 3.16
+# publishes no cp315 wheel (it stops at cp314). A 3.15 base therefore source-
+# builds h5py and fails without pkg-config and HDF5. Dependabot must not bump
+# this tag; see the docker ignore in .github/dependabot.yml. The tag stays
+# floating, same as the CI job's python:3.14-slim, so patch rebuilds of 3.14
+# arrive without a digest PR. Only the uv image below is digest-pinned.
+FROM python:3.14-slim
 
 # uv pinned by tag and digest (Dependabot's docker ecosystem bumps both); the
 # same 0.13 line as CI and pyproject.toml's required-version.
