@@ -66,7 +66,8 @@ def sharpness_score(image: Image.Image) -> float:
     w, h = img.size
     scale = min(512 / max(w, h), 1.0)
     if scale < 1.0:
-        img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+        # max(1, ...): a 2000x3 image scales to height 0, and resize() raises.
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
 
     edges = img.filter(ImageFilter.FIND_EDGES)
 

@@ -126,6 +126,13 @@ const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ASSET_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
+/** YYYY-MM-DD naming a real day: 2024-13-01 broke the feed's timestamps. */
+export function isCalendarDate(value: string): boolean {
+  if (!DATE_PATTERN.test(value)) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().startsWith(value);
+}
+
 export function assetUrl(repo: string, tag: string, asset: string): string {
   return `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(asset)}`;
 }
@@ -372,7 +379,7 @@ export class GitHubReleasesBucket implements R2Bucket {
     if (!parsed || !Array.isArray(parsed.dates)) {
       throw new StorageError(`dates.json in ${tag} is malformed`);
     }
-    const dates = parsed.dates.filter((d): d is string => typeof d === "string" && DATE_PATTERN.test(d));
+    const dates = parsed.dates.filter((d): d is string => typeof d === "string" && isCalendarDate(d));
     return dates.includes(latest) ? dates : [...dates, latest];
   }
 

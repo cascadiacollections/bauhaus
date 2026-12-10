@@ -1150,3 +1150,41 @@ describe("cache headers", () => {
     expect(res.headers.get("Cache-Control")).not.toContain("immutable");
   });
 });
+
+describe("telemetry bodies that are valid JSON but not a report", () => {
+  it.each([
+    ["/api/vitals", "null"],
+    ["/api/vitals", "[]"],
+    ["/api/vitals", '"s"'],
+    ["/api/err", "null"],
+  ])("%s with %s is a 400, not a 503", async (path, body) => {
+    const env = makeTelemetryEnv();
+    const res = await worker.fetch(
+      new Request(`https://example.com${path}`, {
+        method: "POST",
+        headers: { Origin: ALLOWED_ORIGIN, "content-type": "application/json" },
+        body,
+      }),
+      env,
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it.each([
+    '{"name":{"toString":1},"value":{"valueOf":"x","toString":"y"},"url":{"toString":1}}',
+    '{"message":{"toString":1},"source":[1],"lineno":{"valueOf":1}}',
+  ])("drops fields String() and Number() can't convert: %s", async (body) => {
+    const env = makeTelemetryEnv();
+    for (const path of ["/api/vitals", "/api/err"]) {
+      const res = await worker.fetch(
+        new Request(`https://example.com${path}`, {
+          method: "POST",
+          headers: { Origin: ALLOWED_ORIGIN, "content-type": "application/json" },
+          body,
+        }),
+        env,
+      );
+      expect(res.status).toBe(204);
+    }
+  });
+});

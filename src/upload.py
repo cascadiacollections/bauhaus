@@ -24,6 +24,7 @@ Actions, GITHUB_REPOSITORY.
 
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -112,9 +113,12 @@ def _backoff(resp: requests.Response | None, attempt: int) -> float:
         retry_after = resp.headers.get("Retry-After")
         if retry_after:
             try:
-                return min(float(retry_after), _MAX_BACKOFF)
+                delay = float(retry_after)
             except ValueError:
-                pass
+                delay = math.nan
+            # NaN or a negative delay made time.sleep() raise.
+            if math.isfinite(delay) and delay >= 0:
+                return min(delay, _MAX_BACKOFF)
     return min(2.0 ** attempt, _MAX_BACKOFF)
 
 

@@ -288,3 +288,10 @@ class TestLandscapeOrientation:
 
     def test_landscape_floor_is_stricter_than_default(self):
         assert MIN_LANDSCAPE_ASPECT_RATIO > MIN_ASPECT_RATIO
+
+
+@pytest.mark.parametrize("size", [(2000, 3), (1, 513), (4000, 1)])
+def test_sharpness_of_a_very_thin_image_does_not_raise(size):
+    # Scaling to 512 on the long side rounded the short side to 0, and the
+    # ValueError aborted the whole museum source, not just this image.
+    assert isinstance(sharpness_score(_solid_image((90, 90, 90), size)), float)
