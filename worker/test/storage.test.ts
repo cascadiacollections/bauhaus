@@ -4,6 +4,7 @@ import worker from "../src/index";
 import {
   assetUrl,
   GitHubReleasesBucket,
+  isCalendarDate,
   LATEST_CACHE,
   LATEST_WINDOW_DAYS,
   latestJson,
@@ -909,4 +910,16 @@ describe("routes over GitHub Releases", () => {
       expect(await bucket.get(key)).not.toBeNull();
     }
   });
+});
+
+describe("isCalendarDate", () => {
+  it.each(["2024-02-29", "2026-12-31", "2026-01-01"])("accepts %s", (d) => {
+    expect(isCalendarDate(d)).toBe(true);
+  });
+  it.each(["2024-13-01", "2024-00-10", "2024-01-00", "2024-01-32", "2023-02-29", "2026-1-01", "x"])(
+    "rejects %s",
+    (d) => {
+      expect(isCalendarDate(d)).toBe(false);
+    },
+  );
 });

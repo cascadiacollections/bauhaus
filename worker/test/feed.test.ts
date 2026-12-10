@@ -149,6 +149,15 @@ describe("feed helpers", () => {
     expect(html).not.toContain("javascript:");
   });
 
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+    "treats source %s as an unknown source, not an inherited property",
+    (source) => {
+      const entry = { date: "2026-10-24", meta: meta("2026-10-24", { source }) };
+      expect(() => entryContent(entry, "https://bauhaus.example")).not.toThrow();
+      expect(() => buildAtomFeed([entry], "https://bauhaus.example", NOW)).not.toThrow();
+    },
+  );
+
   it("builds a document with stable ids, self link and newest-entry updated", () => {
     const xml = buildAtomFeed(
       [

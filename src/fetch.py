@@ -7,6 +7,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from typing import Protocol
+from urllib.parse import urlsplit
 
 import requests
 
@@ -174,8 +175,21 @@ def _object_id(value: object, what: str) -> int:
     return value
 
 
+def _host(url: str) -> str | None:
+    # "https://" has no host, and requests then raised InvalidURL, which was
+    # counted as a network failure rather than skipping the record.
+    try:
+        return urlsplit(url).hostname
+    except ValueError:  # "http://[oops"
+        return None
+
+
 def _http_url(value: object, what: str) -> str:
-    if not isinstance(value, str) or not value.strip().lower().startswith(("https://", "http://")):
+    if (
+        not isinstance(value, str)
+        or not value.strip().lower().startswith(("https://", "http://"))
+        or not _host(value.strip())
+    ):
         raise UnusableRecord(f"{what} is {value!r}, not an http(s) URL")
     return value.strip()
 

@@ -238,6 +238,11 @@ async function handleTelemetry(
   try {
     data = JSON.parse(body);
   } catch {
+    data = null as unknown as Record<string, unknown>;
+  }
+  // Valid JSON that isn't an object (null, [], "s") used to throw on the first
+  // field read, or String() on {"toString":1}, and come back as a 503.
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
     return new Response("Bad Request", {
       status: 400,
       headers: telemetryCorsHeaders(origin),
@@ -251,7 +256,7 @@ async function handleTelemetry(
     let host = "";
     let urlPath = "";
     try {
-      const pageUrl = new URL(String(data.url ?? ""));
+      const pageUrl = new URL(text(data.url));
       host = pageUrl.hostname;
       urlPath = pageUrl.pathname;
     } catch {
@@ -260,14 +265,14 @@ async function handleTelemetry(
 
     env.WEB_VITALS.writeDataPoint({
       blobs: [
-        String(data.name ?? ""),
-        String(data.rating ?? ""),
-        String(data.navigationType ?? ""),
+        text(data.name),
+        text(data.rating),
+        text(data.navigationType),
         host,
         urlPath,
         uaClass,
       ],
-      doubles: [Number(data.value ?? 0)],
+      doubles: [num(data.value)],
       indexes: [host],
     });
   } else {
@@ -275,7 +280,7 @@ async function handleTelemetry(
     let host = "";
     let urlPath = "";
     try {
-      const sourceUrl = new URL(String(data.source ?? ""));
+      const sourceUrl = new URL(text(data.source));
       host = sourceUrl.hostname;
       urlPath = sourceUrl.pathname;
     } catch {
@@ -284,13 +289,13 @@ async function handleTelemetry(
 
     env.WEB_ERRORS.writeDataPoint({
       blobs: [
-        String(data.message ?? ""),
-        String(data.source ?? ""),
+        text(data.message),
+        text(data.source),
         host,
         urlPath,
         uaClass,
       ],
-      doubles: [Number(data.lineno ?? 0), Number(data.colno ?? 0)],
+      doubles: [num(data.lineno), num(data.colno)],
       indexes: [host],
     });
   }
@@ -1156,4 +1161,14 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     }
 
     return notFound("Not found. Try /api/today, /api/YYYY-MM-DD, /api/archive, or /api/feed.atom");
+}
+
+/** A telemetry field as a string; anything but a string or number is dropped. */
+function text(value: unknown): string {
+  return typeof value === "string" || typeof value === "number" ? String(value) : "";
+}
+
+/** A telemetry field as a number; anything but a finite number is 0. */
+function num(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }

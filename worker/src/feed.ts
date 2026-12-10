@@ -162,7 +162,7 @@ export function entryContent(entry: FeedEntryInput, origin: string): string {
   const styleArtist = clean(m.style_artist);
   const styleTitle = clean(m.style_title);
   const source = clean(m.source);
-  const sourceName = SOURCE_NAMES[source] ?? source;
+  const sourceName = sourceLabel(source) ?? source;
   const sourceUrl = safeUrl(m.source_url);
   const artistUrl = safeUrl(m.photographer_url);
   const styleUrl = safeUrl(m.style_source_url);
@@ -215,7 +215,7 @@ function entryCategories(entry: FeedEntryInput): string[] {
   const categories: string[] = [];
   const source = clean(entry.meta.source);
   if (source) {
-    const label = SOURCE_NAMES[source];
+    const label = sourceLabel(source);
     categories.push(
       label
         ? `<category term="${escapeXml(source)}" label="${escapeXml(label)}"/>`
@@ -289,4 +289,9 @@ export async function feedEtag(dates: string[], origin: string): Promise<string>
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   const hex = [...digest.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
   return `"feed-${hex}"`;
+}
+
+/** SOURCE_NAMES' label for a source, ignoring inherited keys ("constructor"). */
+function sourceLabel(source: string): string | undefined {
+  return Object.hasOwn(SOURCE_NAMES, source) ? SOURCE_NAMES[source] : undefined;
 }

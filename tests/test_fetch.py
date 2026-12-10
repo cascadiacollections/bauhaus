@@ -730,3 +730,9 @@ class TestFallbackOnSourceErrors:
             with patch.dict(fetch._FETCHERS, {"met": met, "artic": artic}):
                 assert fetch_artwork("met").source == "artic"
             assert artic.call_count == 1
+
+
+@pytest.mark.parametrize("url", ["https://", "HTTP://", "http://[oops/x.jpg", "https:///x.jpg"])
+def test_http_url_without_a_host_is_unusable(url):
+    with pytest.raises(fetch.UnusableRecord):
+        fetch._http_url(url, "primaryImage")

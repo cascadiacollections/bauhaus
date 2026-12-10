@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import requests
 from helpers import FakeGitHub, FakeResponse, make_github_client
 
 import upload as upload_mod
@@ -582,3 +583,20 @@ class TestUtcToday:
             generated_at=datetime(2026, 10, 4, tzinfo=UTC),
         )
         assert prepare_metadata_for_upload(once, today=date(2026, 10, 4)) == once
+
+
+def _throttled(retry_after: str) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = 429
+    resp.headers["Retry-After"] = retry_after
+    return resp
+
+
+@pytest.mark.parametrize("retry_after", ["NaN", "-1", "inf", "soon"])
+def test_unusable_retry_after_falls_back_to_exponential_backoff(retry_after):
+    assert upload_mod._backoff(_throttled(retry_after), 2) == 4.0
+
+
+def test_retry_after_is_honored_and_capped():
+    assert upload_mod._backoff(_throttled("3"), 2) == 3.0
+    assert upload_mod._backoff(_throttled("999"), 2) == 30.0
