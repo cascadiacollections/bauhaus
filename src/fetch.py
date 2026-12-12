@@ -496,19 +496,24 @@ def fetch_unsplash(landscapes_only: bool = True, quality_gate: bool = True) -> A
                     print(f"Quality gate rejected: {reason}", file=sys.stderr)
                     continue
 
-            user = data.get("user", {})
-            title = data.get("alt_description") or data.get("description") or "Untitled"
+            user = data.get("user") or {}
+            links = user.get("links") or {}
+            title = _text(data.get("alt_description"), "") or _text(
+                data.get("description"), UNTITLED,
+            )
 
             return Artwork(
-                title=title.capitalize() if title else "Untitled",
-                artist=user.get("name", "Unknown"),
+                # Only the first letter: str.capitalize() also lowercased the
+                # rest, turning "Mount Rainier" into "Mount rainier".
+                title=title[:1].upper() + title[1:],
+                artist=_text(user.get("name"), "Unknown"),
                 date="",
                 source="unsplash",
                 source_url=data["links"]["html"],
                 image_bytes=img_resp.content,
                 content_type=img_resp.headers.get("Content-Type", "image/jpeg"),
-                photographer=user.get("name", ""),
-                photographer_url=user.get("links", {}).get("html", ""),
+                photographer=_text(user.get("name"), ""),
+                photographer_url=_text(links.get("html"), ""),
             )
         except requests.RequestException as e:
             print(f"Unsplash attempt {network_failures + 1} failed: {e}", file=sys.stderr)
