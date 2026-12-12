@@ -682,6 +682,39 @@ class TestMalformedRecords:
             fetch.fetch_artic(quality_gate=False)
 
 
+class TestUnsplashRecords:
+    """Unsplash titles and credits are published as written."""
+
+    @staticmethod
+    def _unsplash(photo: dict) -> list[MagicMock]:
+        """The two responses one Unsplash candidate consumes: photo, image."""
+        record = {"urls": {"raw": "https://images.unsplash.example/p?ixid=1"},
+                  "links": {"html": "https://unsplash.com/photos/p"}, **photo}
+        return [_resp(record), _resp(content=_tiny_jpeg())]
+
+    def _fetch(self, photo: dict) -> fetch.Artwork:
+        with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+                patch("fetch._get", side_effect=self._unsplash(photo)):
+            return fetch.fetch_unsplash(quality_gate=False)
+
+    def test_title_keeps_its_own_capitals(self):
+        """str.capitalize() lowercased every proper noun after the first letter."""
+        art = self._fetch({"description": "View of Mount Rainier from Seattle",
+                           "user": {"name": "Jane Doe"}})
+        assert art.title == "View of Mount Rainier from Seattle"
+
+    def test_lowercase_alt_description_gets_a_capital_first_letter(self):
+        art = self._fetch({"alt_description": "a lake below Mount Hood",
+                           "user": {"name": "Jane Doe"}})
+        assert art.title == "A lake below Mount Hood"
+
+    def test_null_photographer_name_is_not_published_as_null(self):
+        art = self._fetch({"description": "Lake", "user": {"name": None, "links": None}})
+        assert art.artist == "Unknown"
+        assert art.photographer == ""
+        assert art.photographer_url == ""
+
+
 class TestFallbackOnSourceErrors:
     @staticmethod
     def _artwork(source: str) -> Artwork:
