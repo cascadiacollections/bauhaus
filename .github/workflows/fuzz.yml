@@ -1,0 +1,80 @@
+name: Fuzz
+
+# The property tests (tests/test_fuzz_*.py, worker/test/fuzz/) run in CI on
+# every change with a small, fixed set of examples, so that a red check is
+# reproducible. This is the other half: random examples and a budget far too
+# large for a pull request, weekly and on demand. A failure prints the shrunk
+# counterexample and how to replay it; pin it as an ordinary test with the fix.
+
+on:
+  workflow_dispatch:
+    inputs:
+      python_examples:
+        description: "Hypothesis examples per property (Python)"
+        required: false
+        type: number
+        default: 5000
+      worker_runs:
+        description: "fast-check runs per property (Worker)"
+        required: false
+        type: number
+        default: 20000
+  schedule:
+    - cron: "30 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Fuzz (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HYPOTHESIS_PROFILE: fuzz
+      HYPOTHESIS_MAX_EXAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.python_examples || 5000 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.13"
+          enable-cache: true
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Fuzz
+        run: uv run pytest tests/test_fuzz_*.py -v --hypothesis-show-statistics
+
+  worker:
+    name: Fuzz (Worker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FUZZ_RUNS: ${{ github.event_name == 'workflow_dispatch' && inputs.worker_runs || 20000 }}
+      FUZZ_SEED: random
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: worker
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Install dependencies
+        working-directory: worker
+        run: npm ci
+
+      - name: Fuzz
+        working-directory: worker
+        run: npm run fuzz
