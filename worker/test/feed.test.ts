@@ -118,6 +118,22 @@ describe("feed helpers", () => {
     expect(entryTitle({ date: "2026-06-09", meta: {} })).toBe("Bauhaus for 2026-06-09");
   });
 
+  // Found by fuzzing. escapeXml drops these characters, but the "is there a
+  // title?" checks ran before it, so the entry got an empty <title> and an
+  // empty category term instead of the fallbacks.
+  it("treats text made only of characters XML forbids as missing", () => {
+    const entry = {
+      date: "2026-06-09",
+      meta: { title: "\ufffe\uffff", artist: "\u0001", style_artist: "\b\u000b\f\u001f", source: "\u0000" },
+    };
+    expect(entryTitle(entry)).toBe("Bauhaus for 2026-06-09");
+    const xml = buildAtomFeed([entry], "https://bauhaus.example", NOW);
+    expect(xml).toContain("<title>Bauhaus for 2026-06-09</title>");
+    expect(xml).toContain("<summary>Artwork.</summary>");
+    expect(xml).not.toContain("<category");
+    expect(entryContent(entry, "https://bauhaus.example")).toContain("<figcaption>Untitled.</figcaption>");
+  });
+
   it("renders absolute, semantic, class-free content with full credit", () => {
     const html = entryContent({ date: "2026-10-24", meta: meta("2026-10-24") }, "https://bauhaus.example");
     expect(html).toContain(

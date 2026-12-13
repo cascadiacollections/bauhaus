@@ -205,9 +205,14 @@ function parsePktLines(buf: Uint8Array): string[] {
   const decoder = new TextDecoder();
   const lines: string[] = [];
   for (let i = 0; i + 4 <= buf.byteLength; ) {
-    const len = parseInt(decoder.decode(buf.subarray(i, i + 4)), 16);
-    if (!Number.isFinite(len)) return [decoder.decode(buf).trim()];
-    if (len === 0) {
+    const header = decoder.decode(buf.subarray(i, i + 4));
+    // Exactly four hex digits. parseInt alone also takes a sign, and a negative
+    // length moved the cursor backwards: a body of "0004-004" never terminated.
+    if (!/^[0-9a-f]{4}$/i.test(header)) return [decoder.decode(buf).trim()];
+    const len = parseInt(header, 16);
+    // 0000 is a flush. 0001-0003 cannot be data either: a length counts its
+    // own four bytes.
+    if (len < 4) {
       i += 4;
       continue;
     }
