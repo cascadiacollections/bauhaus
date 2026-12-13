@@ -1,5 +1,6 @@
 """Tests for fetch.py — title filtering and Artwork dataclass."""
 
+import json
 from io import BytesIO
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -714,6 +715,60 @@ class TestUnsplashRecords:
         assert art.photographer == ""
         assert art.photographer_url == ""
 
+    def test_unusable_photo_records_are_skipped(self):
+        """Each of these escaped fetch_unsplash as TypeError, KeyError or
+        AttributeError — or, for the last two, was published with a
+        source_url of None — and cost the whole source instead of a candidate."""
+        raw = {"raw": "https://images.unsplash.example/p?ixid=1"}
+        html = {"html": "https://unsplash.com/photos/p"}
+        unusable = [
+            0,
+            ["not", "an", "object"],
+            {"links": html},
+            {"urls": None, "links": html},
+            {"urls": {"raw": None}, "links": html},
+            {"urls": {"raw": "file:///etc/passwd"}, "links": html},
+            {"urls": raw},
+            {"urls": raw, "links": {"html": None}},
+        ]
+        responses = [_resp(record) for record in unusable] + self._unsplash({"description": "Lake"})
+        with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+                patch("fetch._get", side_effect=responses) as get, \
+                patch("fetch.time.sleep") as sleep:
+            art = fetch.fetch_unsplash(quality_gate=False)
+        assert art.title == "Lake"
+        assert art.source_url == "https://unsplash.com/photos/p"
+        assert get.call_count == len(unusable) + 2  # no image was requested for a skipped record
+        assert sleep.call_count == 0  # content rejections, not network failures
+
+    def test_wrong_typed_optional_fields_are_normalised(self):
+        art = self._fetch({"description": 0, "alt_description": {"en": "Lake"}, "user": 0})
+        assert art.title == "0"
+        assert art.artist == "Unknown"
+        assert art.photographer_url == ""
+        art = self._fetch({"description": ["Lake"], "user": {"name": 7, "links": "nope"}})
+        assert art.title == "Untitled"
+        assert art.artist == "7"
+        assert art.photographer_url == ""
+
+    def test_undecodable_image_is_skipped_without_quality_gate(self):
+        """Without the gate nothing looked at the bytes, and the run failed
+        after the fetch, when the style transfer tried to open them."""
+        photo = self._unsplash({"description": "Lake"})[0]
+        responses = [photo, _resp(content=b""), photo, _resp(content=b"<html>"), photo,
+                     _resp(content=_tiny_jpeg())]
+        with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+                patch("fetch._get", side_effect=responses) as get:
+            art = fetch.fetch_unsplash(quality_gate=False)
+        assert art.image_bytes == _tiny_jpeg()
+        assert get.call_count == 6
+
+    def test_source_that_only_sends_malformed_records_runs_out(self):
+        with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+                patch("fetch._get", return_value=_resp({"description": "Lake"})), \
+                pytest.raises(RuntimeError, match="candidate artworks were rejected"):
+            fetch.fetch_unsplash(quality_gate=False)
+
 
 class TestFallbackOnSourceErrors:
     @staticmethod
@@ -769,3 +824,69 @@ class TestFallbackOnSourceErrors:
 def test_http_url_without_a_host_is_unusable(url):
     with pytest.raises(fetch.UnusableRecord):
         fetch._http_url(url, "primaryImage")
+
+
+@pytest.mark.parametrize("url", [
+    "https://exa mple.com/7.jpg",
+    "https://images.example:99999/7.jpg",
+    "https://images.example:abc/7.jpg",
+])
+def test_http_url_that_requests_cannot_prepare_is_unusable(url):
+    """urlsplit finds a host in each of these; requests raises InvalidURL."""
+    with pytest.raises(fetch.UnusableRecord):
+        fetch._http_url(url, "primaryImage")
+
+
+def test_unrequestable_image_url_is_a_skipped_record_not_a_network_failure():
+    search = _resp({"total": 1, "objectIDs": [7]})
+    bad = _resp({"title": "River", "primaryImage": "https://exa mple.com/7.jpg"})
+    good = _resp({"title": "Harbor", "primaryImage": "https://images.example/7.jpg"})
+    responses = [search, search, bad, search, search, good, _resp(content=_tiny_jpeg())]
+    with patch("fetch._get", side_effect=responses) as get, patch("fetch.time.sleep") as sleep:
+        art = fetch.fetch_met(quality_gate=False)
+    assert art.title == "Harbor"
+    assert sleep.call_count == 0
+    assert all("exa mple" not in str(c.args[0]) for c in get.call_args_list)
+
+
+@pytest.mark.parametrize("url", [
+    "https://images.example/7.jpg?ixid=1&w=3840",
+    "HTTPS://IMAGES.EXAMPLE/7.JPG",
+    "http://images.example/a b.jpg",
+    "https://user:pw@images.example:8443/7.jpg",
+    "https://[::1]/7.jpg",
+    " https://xn--bcher-kva.example/7.jpg ",
+])
+def test_http_url_keeps_accepting_ordinary_urls(url):
+    assert fetch._http_url(url, "primaryImage") == url.strip()
+
+
+class TestUnpairedSurrogates:
+    """A JSON escape such as "\\ud83d" decodes to half of a surrogate pair.
+
+    json.loads accepts it, but the resulting str cannot be encoded as UTF-8,
+    so the first print() of the title raised UnicodeEncodeError after the
+    fetch had already succeeded.
+    """
+
+    def test_text_replaces_an_unpaired_surrogate(self):
+        assert fetch._text(json.loads('"Lake \\ud83d"'), "Untitled") == "Lake \ufffd"
+        assert fetch._text("\udc00", "Untitled") == "\ufffd"
+        # A complete pair is an ordinary character and is left alone.
+        assert fetch._text(json.loads('"Lake \\ud83d\\ude00"'), "Untitled") == "Lake \U0001f600"
+
+    def test_fetched_title_artist_and_date_can_be_printed(self):
+        obj = json.loads(
+            '{"title": "Lake \\ud83d", "artistDisplayName": "\\udfff", "objectDate": "18\\ud800",'
+            ' "primaryImage": "https://images.example/7.jpg"}'
+        )
+        search = _resp({"total": 1, "objectIDs": [7]})
+        with patch("fetch._get", side_effect=[search, search, _resp(obj), _resp(content=_tiny_jpeg())]):
+            art = fetch.fetch_met(quality_gate=False)
+        for value in (art.title, art.artist, art.date):
+            value.encode("utf-8")
+        assert art.title == "Lake \ufffd"
+
+    def test_url_with_an_unpaired_surrogate_is_unusable(self):
+        with pytest.raises(fetch.UnusableRecord):
+            fetch._http_url("https://unsplash.com/photos/\ud83d", "links.html")

@@ -4,7 +4,8 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "vitest run"
+    "test": "vitest run",
+    "fuzz": "FUZZ_RUNS=${FUZZ_RUNS:-20000} FUZZ_SEED=${FUZZ_SEED:-random} vitest run test/fuzz"
   },
   "overrides": {
     "undici": ">=7.24.0"
@@ -12,6 +13,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261129.1",
     "esbuild": "^0.28.2",
+    "fast-check": "^4.11.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.169.1"

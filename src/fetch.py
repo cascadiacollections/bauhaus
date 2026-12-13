@@ -138,6 +138,7 @@ UNKNOWN_DATE = ""
 # AIC image IDs are UUIDs. They are interpolated into the IIIF URL path, so
 # anything else is refused rather than escaped.
 _AIC_IMAGE_ID = re.compile(r"^[A-Za-z0-9-]+$")
+_UNPAIRED_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 class UnusableRecord(ValueError):
@@ -156,7 +157,10 @@ def _text(value: object, default: str) -> str:
     number is kept as text (a date of 1889 is still a date).
     """
     if isinstance(value, str):
-        return value.strip() or default
+        # json.loads turns an escape such as "\ud83d" into half of a surrogate
+        # pair: a str that no UTF-8 stream accepts, so printing the title of
+        # the day's artwork raised UnicodeEncodeError after a successful fetch.
+        return _UNPAIRED_SURROGATE.sub("\ufffd", value).strip() or default
     if isinstance(value, int | float) and not isinstance(value, bool):
         return str(value)
     return default
@@ -191,7 +195,16 @@ def _http_url(value: object, what: str) -> str:
         or not _host(value.strip())
     ):
         raise UnusableRecord(f"{what} is {value!r}, not an http(s) URL")
-    return value.strip()
+    url = value.strip()
+    try:
+        # urlsplit is more forgiving than the client that has to fetch this: a
+        # space in the host or a port of 99999 parsed, and then failed in the
+        # session as InvalidURL, retried with a backoff like a network failure.
+        requests.Request("GET", url).prepare()
+        url.encode()  # an unpaired surrogate can be requested, but not published
+    except (requests.RequestException, ValueError):
+        raise UnusableRecord(f"{what} is {value!r}, not a URL that can be requested") from None
+    return url
 
 
 def _image_bytes(content: object, what: str) -> bytes:
@@ -477,27 +490,35 @@ def fetch_unsplash(landscapes_only: bool = True, quality_gate: bool = True) -> A
                 timeout=15,
                 params=params,
             )
-            data = resp.json()
+            data = _object(resp.json(), "Unsplash photo")
 
-            description = (data.get("description") or "") + " " + (data.get("alt_description") or "")
+            description = f"{_text(data.get('description'), '')} {_text(data.get('alt_description'), '')}"
             if not is_safe_title(description):
                 print(f"Skipping NSFW: {description.strip()}", file=sys.stderr)
                 continue
 
+            raw_url = _http_url(_object(data.get("urls"), "Unsplash urls").get("raw"), "Unsplash urls.raw")
+            source_url = _http_url(
+                _object(data.get("links"), "Unsplash links").get("html"), "Unsplash links.html",
+            )
+
             # Download UHD image
-            raw_url = data["urls"]["raw"] + "&w=3840&q=85"
-            img_resp = _get(raw_url, timeout=60)
+            img_resp = _get(raw_url + "&w=3840&q=85", timeout=60)
+            image_bytes = _image_bytes(img_resp.content, "Unsplash image")
 
             if quality_gate:
                 passed, reason = _check_quality(
-                    img_resp.content, landscape_orientation=landscapes_only,
+                    image_bytes, landscape_orientation=landscapes_only,
                 )
                 if not passed:
                     print(f"Quality gate rejected: {reason}", file=sys.stderr)
                     continue
 
-            user = data.get("user") or {}
-            links = user.get("links") or {}
+            # The credit is optional, whatever shape it arrives in.
+            user = data.get("user")
+            user = user if isinstance(user, dict) else {}
+            links = user.get("links")
+            links = links if isinstance(links, dict) else {}
             title = _text(data.get("alt_description"), "") or _text(
                 data.get("description"), UNTITLED,
             )
@@ -509,12 +530,16 @@ def fetch_unsplash(landscapes_only: bool = True, quality_gate: bool = True) -> A
                 artist=_text(user.get("name"), "Unknown"),
                 date="",
                 source="unsplash",
-                source_url=data["links"]["html"],
-                image_bytes=img_resp.content,
-                content_type=img_resp.headers.get("Content-Type", "image/jpeg"),
+                source_url=source_url,
+                image_bytes=image_bytes,
+                content_type=_text(img_resp.headers.get("Content-Type"), "image/jpeg"),
                 photographer=_text(user.get("name"), ""),
                 photographer_url=_text(links.get("html"), ""),
             )
+        except UnusableRecord as e:
+            # As for the museums: a record that cannot be published spends a
+            # candidate, not a network attempt, and the next one gets its turn.
+            print(f"Skipping unusable Unsplash record: {e}", file=sys.stderr)
         except requests.RequestException as e:
             print(f"Unsplash attempt {network_failures + 1} failed: {e}", file=sys.stderr)
             candidates -= 1

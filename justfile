@@ -28,6 +28,10 @@ download-styles *ARGS:
 test:
     uv run pytest -v
 
+# Fuzz the Python pipeline: the property tests, with random examples (EXAMPLES per property)
+fuzz EXAMPLES='5000' *ARGS:
+    HYPOTHESIS_PROFILE=fuzz HYPOTHESIS_MAX_EXAMPLES={{ EXAMPLES }} uv run pytest tests/test_fuzz_*.py {{ ARGS }}
+
 # Check source imports resolve
 check:
     cd src && uv run python -c "from fetch import fetch_artwork; from stylize import StyleTransfer; from upload import upload; from postprocess import postprocess; print('OK')"
@@ -63,6 +67,14 @@ worker-dev:
 # Typecheck Worker
 worker-check:
     cd worker && npx tsc --noEmit
+
+# Run Worker tests
+worker-test:
+    cd worker && npm test
+
+# Fuzz the Worker: the property tests, from a random seed (RUNS per property)
+worker-fuzz RUNS='20000':
+    cd worker && FUZZ_RUNS={{ RUNS }} npm run fuzz
 
 # Deploy Worker to Cloudflare
 worker-deploy:
