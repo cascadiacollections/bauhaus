@@ -352,7 +352,39 @@ mise install          # provision Python, Node, uv, just
 just setup-all        # install project deps (uv sync + npm ci)
 just worker-dev       # start local dev server
 just worker-check     # typecheck
+just worker-test      # run the Worker tests
 ```
+
+### Fuzz testing
+
+Everything that handles input the project does not control — museum and
+Unsplash API records, downloaded images and their EXIF, GitHub's answers while
+a release is being published, and on the Worker side request URLs and headers,
+JPEG bytes, release manifests, stored metadata and the Git remote's replies —
+has property tests alongside the example tests: `tests/test_fuzz_*.py`
+([Hypothesis](https://hypothesis.readthedocs.io)) and `worker/test/fuzz/`
+([fast-check](https://fast-check.dev)). No test touches the network.
+
+`just test` and `just worker-test` (and so CI) run them with a small, fixed set of
+examples: the same ones on every machine, so a failure reproduces. To go
+looking for new failures, raise the budget and randomise:
+
+```bash
+just fuzz             # Python: 5000 random examples per property
+just fuzz 50000 -x    # a bigger budget; extra arguments go to pytest
+just worker-fuzz      # Worker: 20000 runs per property from a random seed
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HYPOTHESIS_PROFILE` | `quick` | `quick`: at most 100 derandomised examples per property. `fuzz`: random examples, failures saved in `.hypothesis/` and replayed first |
+| `HYPOTHESIS_MAX_EXAMPLES` | `5000` | Examples per property under the `fuzz` profile (slower properties take a fixed fraction) |
+| `FUZZ_RUNS` | `200` | Worker: runs per property, likewise scaled (`npm run fuzz` uses 20000) |
+| `FUZZ_SEED` | fixed | Worker: `random`, or the seed a failure report printed, to replay it |
+
+The [Fuzz workflow](.github/workflows/fuzz.yml) does the long run weekly and on
+demand. A failure prints the minimised input; fix the bug and pin that input
+as an ordinary test next to the others.
 
 ## Configuration
 
