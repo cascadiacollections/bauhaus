@@ -138,6 +138,7 @@ UNKNOWN_DATE = ""
 # AIC image IDs are UUIDs. They are interpolated into the IIIF URL path, so
 # anything else is refused rather than escaped.
 _AIC_IMAGE_ID = re.compile(r"^[A-Za-z0-9-]+$")
+_UNPAIRED_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 class UnusableRecord(ValueError):
@@ -156,7 +157,10 @@ def _text(value: object, default: str) -> str:
     number is kept as text (a date of 1889 is still a date).
     """
     if isinstance(value, str):
-        return value.strip() or default
+        # json.loads turns an escape such as "\ud83d" into half of a surrogate
+        # pair: a str that no UTF-8 stream accepts, so printing the title of
+        # the day's artwork raised UnicodeEncodeError after a successful fetch.
+        return _UNPAIRED_SURROGATE.sub("\ufffd", value).strip() or default
     if isinstance(value, int | float) and not isinstance(value, bool):
         return str(value)
     return default
@@ -197,6 +201,7 @@ def _http_url(value: object, what: str) -> str:
         # space in the host or a port of 99999 parsed, and then failed in the
         # session as InvalidURL, retried with a backoff like a network failure.
         requests.Request("GET", url).prepare()
+        url.encode()  # an unpaired surrogate can be requested, but not published
     except (requests.RequestException, ValueError):
         raise UnusableRecord(f"{what} is {value!r}, not a URL that can be requested") from None
     return url

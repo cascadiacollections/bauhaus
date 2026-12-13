@@ -1,5 +1,6 @@
 """Tests for fetch.py — title filtering and Artwork dataclass."""
 
+import json
 from io import BytesIO
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -858,3 +859,34 @@ def test_unrequestable_image_url_is_a_skipped_record_not_a_network_failure():
 ])
 def test_http_url_keeps_accepting_ordinary_urls(url):
     assert fetch._http_url(url, "primaryImage") == url.strip()
+
+
+class TestUnpairedSurrogates:
+    """A JSON escape such as "\\ud83d" decodes to half of a surrogate pair.
+
+    json.loads accepts it, but the resulting str cannot be encoded as UTF-8,
+    so the first print() of the title raised UnicodeEncodeError after the
+    fetch had already succeeded.
+    """
+
+    def test_text_replaces_an_unpaired_surrogate(self):
+        assert fetch._text(json.loads('"Lake \\ud83d"'), "Untitled") == "Lake \ufffd"
+        assert fetch._text("\udc00", "Untitled") == "\ufffd"
+        # A complete pair is an ordinary character and is left alone.
+        assert fetch._text(json.loads('"Lake \\ud83d\\ude00"'), "Untitled") == "Lake \U0001f600"
+
+    def test_fetched_title_artist_and_date_can_be_printed(self):
+        obj = json.loads(
+            '{"title": "Lake \\ud83d", "artistDisplayName": "\\udfff", "objectDate": "18\\ud800",'
+            ' "primaryImage": "https://images.example/7.jpg"}'
+        )
+        search = _resp({"total": 1, "objectIDs": [7]})
+        with patch("fetch._get", side_effect=[search, search, _resp(obj), _resp(content=_tiny_jpeg())]):
+            art = fetch.fetch_met(quality_gate=False)
+        for value in (art.title, art.artist, art.date):
+            value.encode("utf-8")
+        assert art.title == "Lake \ufffd"
+
+    def test_url_with_an_unpaired_surrogate_is_unusable(self):
+        with pytest.raises(fetch.UnusableRecord):
+            fetch._http_url("https://unsplash.com/photos/\ud83d", "links.html")
