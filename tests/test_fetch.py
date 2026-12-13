@@ -823,3 +823,38 @@ class TestFallbackOnSourceErrors:
 def test_http_url_without_a_host_is_unusable(url):
     with pytest.raises(fetch.UnusableRecord):
         fetch._http_url(url, "primaryImage")
+
+
+@pytest.mark.parametrize("url", [
+    "https://exa mple.com/7.jpg",
+    "https://images.example:99999/7.jpg",
+    "https://images.example:abc/7.jpg",
+])
+def test_http_url_that_requests_cannot_prepare_is_unusable(url):
+    """urlsplit finds a host in each of these; requests raises InvalidURL."""
+    with pytest.raises(fetch.UnusableRecord):
+        fetch._http_url(url, "primaryImage")
+
+
+def test_unrequestable_image_url_is_a_skipped_record_not_a_network_failure():
+    search = _resp({"total": 1, "objectIDs": [7]})
+    bad = _resp({"title": "River", "primaryImage": "https://exa mple.com/7.jpg"})
+    good = _resp({"title": "Harbor", "primaryImage": "https://images.example/7.jpg"})
+    responses = [search, search, bad, search, search, good, _resp(content=_tiny_jpeg())]
+    with patch("fetch._get", side_effect=responses) as get, patch("fetch.time.sleep") as sleep:
+        art = fetch.fetch_met(quality_gate=False)
+    assert art.title == "Harbor"
+    assert sleep.call_count == 0
+    assert all("exa mple" not in str(c.args[0]) for c in get.call_args_list)
+
+
+@pytest.mark.parametrize("url", [
+    "https://images.example/7.jpg?ixid=1&w=3840",
+    "HTTPS://IMAGES.EXAMPLE/7.JPG",
+    "http://images.example/a b.jpg",
+    "https://user:pw@images.example:8443/7.jpg",
+    "https://[::1]/7.jpg",
+    " https://xn--bcher-kva.example/7.jpg ",
+])
+def test_http_url_keeps_accepting_ordinary_urls(url):
+    assert fetch._http_url(url, "primaryImage") == url.strip()

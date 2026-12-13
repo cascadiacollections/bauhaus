@@ -191,7 +191,15 @@ def _http_url(value: object, what: str) -> str:
         or not _host(value.strip())
     ):
         raise UnusableRecord(f"{what} is {value!r}, not an http(s) URL")
-    return value.strip()
+    url = value.strip()
+    try:
+        # urlsplit is more forgiving than the client that has to fetch this: a
+        # space in the host or a port of 99999 parsed, and then failed in the
+        # session as InvalidURL, retried with a backoff like a network failure.
+        requests.Request("GET", url).prepare()
+    except (requests.RequestException, ValueError):
+        raise UnusableRecord(f"{what} is {value!r}, not a URL that can be requested") from None
+    return url
 
 
 def _image_bytes(content: object, what: str) -> bytes:
