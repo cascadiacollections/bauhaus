@@ -114,6 +114,20 @@ describe("commitFiles", () => {
     );
   });
 
+  // Found by fuzzing. parseInt("-004", 16) is -4, so the second packet sent
+  // the pkt-line reader back to the first one, forever.
+  it.each([
+    ["a negative length", "0004-004"],
+    ["a negative length after a real line", "000eunpack ok\n-00e"],
+    ["a length shorter than its own header", "00010002000300040003"],
+    ["a length that is not four hex digits", "0x08abcd"],
+  ])("rejects a receive-pack response with %s instead of looping on it", async (_name, body) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
+    const { handle } = makeArtifacts();
+
+    await expect(commitFiles(handle, files, "Test", author)).rejects.toThrow(/^Push rejected: /);
+  });
+
   it("rejects paths that escape the repository", async () => {
     const { handle } = makeArtifacts();
     await expect(commitFiles(handle, { "../x": "y" }, "m", author)).rejects.toThrow(/Invalid repository path/);
