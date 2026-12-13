@@ -99,7 +99,10 @@ function safeUrl(value: string | undefined): string | null {
 }
 
 function clean(value: string | undefined): string {
-  return (value ?? "").replace(/\s+/g, " ").trim();
+  // Dropped here as well as in escapeXml: a title made only of characters XML
+  // forbids is no title at all, and has to reach the fallbacks below rather
+  // than be printed as an empty element.
+  return (value ?? "").replace(INVALID_XML_CHARS, "").replace(/\s+/g, " ").trim();
 }
 
 /** The scheme-canonical origin feed URLs are built from. Never http. */
