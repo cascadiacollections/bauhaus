@@ -714,6 +714,60 @@ class TestUnsplashRecords:
         assert art.photographer == ""
         assert art.photographer_url == ""
 
+    def test_unusable_photo_records_are_skipped(self):
+        """Each of these escaped fetch_unsplash as TypeError, KeyError or
+        AttributeError — or, for the last two, was published with a
+        source_url of None — and cost the whole source instead of a candidate."""
+        raw = {"raw": "https://images.unsplash.example/p?ixid=1"}
+        html = {"html": "https://unsplash.com/photos/p"}
+        unusable = [
+            0,
+            ["not", "an", "object"],
+            {"links": html},
+            {"urls": None, "links": html},
+            {"urls": {"raw": None}, "links": html},
+            {"urls": {"raw": "file:///etc/passwd"}, "links": html},
+            {"urls": raw},
+            {"urls": raw, "links": {"html": None}},
+        ]
+        responses = [_resp(record) for record in unusable] + self._unsplash({"description": "Lake"})
+        with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+                patch("fetch._get", side_effect=responses) as get, \
+                patch("fetch.time.sleep") as sleep:
+            art = fetch.fetch_unsplash(quality_gate=False)
+        assert art.title == "Lake"
+        assert art.source_url == "https://unsplash.com/photos/p"
+        assert get.call_count == len(unusable) + 2  # no image was requested for a skipped record
+        assert sleep.call_count == 0  # content rejections, not network failures
+
+    def test_wrong_typed_optional_fields_are_normalised(self):
+        art = self._fetch({"description": 0, "alt_description": {"en": "Lake"}, "user": 0})
+        assert art.title == "0"
+        assert art.artist == "Unknown"
+        assert art.photographer_url == ""
+        art = self._fetch({"description": ["Lake"], "user": {"name": 7, "links": "nope"}})
+        assert art.title == "Untitled"
+        assert art.artist == "7"
+        assert art.photographer_url == ""
+
+    def test_undecodable_image_is_skipped_without_quality_gate(self):
+        """Without the gate nothing looked at the bytes, and the run failed
+        after the fetch, when the style transfer tried to open them."""
+        photo = self._unsplash({"description": "Lake"})[0]
+        responses = [photo, _resp(content=b""), photo, _resp(content=b"<html>"), photo,
+                     _resp(content=_tiny_jpeg())]
+        with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+                patch("fetch._get", side_effect=responses) as get:
+            art = fetch.fetch_unsplash(quality_gate=False)
+        assert art.image_bytes == _tiny_jpeg()
+        assert get.call_count == 6
+
+    def test_source_that_only_sends_malformed_records_runs_out(self):
+        with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+                patch("fetch._get", return_value=_resp({"description": "Lake"})), \
+                pytest.raises(RuntimeError, match="candidate artworks were rejected"):
+            fetch.fetch_unsplash(quality_gate=False)
+
 
 class TestFallbackOnSourceErrors:
     @staticmethod

@@ -477,27 +477,35 @@ def fetch_unsplash(landscapes_only: bool = True, quality_gate: bool = True) -> A
                 timeout=15,
                 params=params,
             )
-            data = resp.json()
+            data = _object(resp.json(), "Unsplash photo")
 
-            description = (data.get("description") or "") + " " + (data.get("alt_description") or "")
+            description = f"{_text(data.get('description'), '')} {_text(data.get('alt_description'), '')}"
             if not is_safe_title(description):
                 print(f"Skipping NSFW: {description.strip()}", file=sys.stderr)
                 continue
 
+            raw_url = _http_url(_object(data.get("urls"), "Unsplash urls").get("raw"), "Unsplash urls.raw")
+            source_url = _http_url(
+                _object(data.get("links"), "Unsplash links").get("html"), "Unsplash links.html",
+            )
+
             # Download UHD image
-            raw_url = data["urls"]["raw"] + "&w=3840&q=85"
-            img_resp = _get(raw_url, timeout=60)
+            img_resp = _get(raw_url + "&w=3840&q=85", timeout=60)
+            image_bytes = _image_bytes(img_resp.content, "Unsplash image")
 
             if quality_gate:
                 passed, reason = _check_quality(
-                    img_resp.content, landscape_orientation=landscapes_only,
+                    image_bytes, landscape_orientation=landscapes_only,
                 )
                 if not passed:
                     print(f"Quality gate rejected: {reason}", file=sys.stderr)
                     continue
 
-            user = data.get("user") or {}
-            links = user.get("links") or {}
+            # The credit is optional, whatever shape it arrives in.
+            user = data.get("user")
+            user = user if isinstance(user, dict) else {}
+            links = user.get("links")
+            links = links if isinstance(links, dict) else {}
             title = _text(data.get("alt_description"), "") or _text(
                 data.get("description"), UNTITLED,
             )
@@ -509,12 +517,16 @@ def fetch_unsplash(landscapes_only: bool = True, quality_gate: bool = True) -> A
                 artist=_text(user.get("name"), "Unknown"),
                 date="",
                 source="unsplash",
-                source_url=data["links"]["html"],
-                image_bytes=img_resp.content,
-                content_type=img_resp.headers.get("Content-Type", "image/jpeg"),
+                source_url=source_url,
+                image_bytes=image_bytes,
+                content_type=_text(img_resp.headers.get("Content-Type"), "image/jpeg"),
                 photographer=_text(user.get("name"), ""),
                 photographer_url=_text(links.get("html"), ""),
             )
+        except UnusableRecord as e:
+            # As for the museums: a record that cannot be published spends a
+            # candidate, not a network attempt, and the next one gets its turn.
+            print(f"Skipping unusable Unsplash record: {e}", file=sys.stderr)
         except requests.RequestException as e:
             print(f"Unsplash attempt {network_failures + 1} failed: {e}", file=sys.stderr)
             candidates -= 1
