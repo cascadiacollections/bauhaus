@@ -26,6 +26,9 @@ dev = [
     # not whatever `uvx ruff` resolves to on the day.
     "ruff>=0.17.6",
     "ty>=1.2.0",
+    # Property-based fuzzing of everything that parses external input
+    # (tests/test_fuzz_*.py). Profiles are registered in tests/conftest.py.
+    "hypothesis>=6.170.29",
 ]
 
 [tool.uv]
