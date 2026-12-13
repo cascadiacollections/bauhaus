@@ -7,6 +7,12 @@ name: Fuzz
 # counterexample and how to replay it; pin it as an ordinary test with the fix.
 
 on:
+  # A change to this file runs it once, on a tenth of the budget, so that a
+  # broken workflow is found in review and not on a Monday.
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/fuzz.yml'
   workflow_dispatch:
     inputs:
       python_examples:
@@ -36,7 +42,7 @@ jobs:
     timeout-minutes: 45
     env:
       HYPOTHESIS_PROFILE: fuzz
-      HYPOTHESIS_MAX_EXAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.python_examples || 5000 }}
+      HYPOTHESIS_MAX_EXAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.python_examples || github.event_name == 'pull_request' && 500 || 5000 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -57,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      FUZZ_RUNS: ${{ github.event_name == 'workflow_dispatch' && inputs.worker_runs || 20000 }}
+      FUZZ_RUNS: ${{ github.event_name == 'workflow_dispatch' && inputs.worker_runs || github.event_name == 'pull_request' && 2000 || 20000 }}
       FUZZ_SEED: random
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
