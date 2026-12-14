@@ -1012,6 +1012,56 @@ export default {
   },
 };
 
+/**
+ * GET /api/health → publish freshness, for an external uptime monitor.
+ *
+ * The failure mode with no signal at all is the cron simply not running:
+ * GitHub disables scheduled workflows after 60 days of repo inactivity,
+ * and a skipped or failed schedule produces no run, so the ntfy hooks in
+ * generate.yml never fire. Staleness measured at the serving end catches
+ * that, plus R2 write failures and publish bugs, in one probe.
+ *
+ * "ok" means today's artwork is published, or it is still before
+ * HEALTH_GRACE_HOUR_UTC and yesterday's is the newest there can be.
+ */
+async function serveHealth(bucket: R2Bucket): Promise<Response> {
+  let today: string;
+  try {
+    today = await getToday(bucket);
+  } catch (err) {
+    // Never published, or R2 is down — either way this probe must report
+    // unhealthy rather than the 404 the generic handler would produce.
+    const reason = err instanceof NoLatestError ? "no artwork published" : "storage unavailable";
+    return new Response(JSON.stringify({ status: "unhealthy", error: reason }), {
+      status: 503,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders() },
+    });
+  }
+  const publishedMs = Date.parse(`${today}T00:00:00Z`);
+  const staleDays = Number.isNaN(publishedMs)
+    ? null
+    : Math.floor((Date.now() - publishedMs) / 86_400_000);
+  // Yesterday's artwork is current only until today's had its chance:
+  // the 04:00 UTC run and its 10:00 retry. Past the grace hour it means
+  // today's publish did not happen, and the probe must say so the same
+  // day, not at the following midnight.
+  const healthy =
+    staleDays !== null &&
+    (staleDays <= 0 ||
+      (staleDays === 1 && new Date().getUTCHours() < HEALTH_GRACE_HOUR_UTC));
+  return new Response(
+    JSON.stringify({ status: healthy ? "ok" : "stale", date: today, stale_days: staleDays }),
+    {
+      status: healthy ? 200 : 503,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders(),
+      },
+    },
+  );
+}
+
 async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -1037,52 +1087,8 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     // as a 503, like any other storage fault.
     const bucket = storageFor(env, ctx);
 
-    // GET /api/health → publish freshness, for an external uptime monitor.
-    //
-    // The failure mode with no signal at all is the cron simply not running:
-    // GitHub disables scheduled workflows after 60 days of repo inactivity,
-    // and a skipped or failed schedule produces no run, so the ntfy hooks in
-    // generate.yml never fire. Staleness measured at the serving end catches
-    // that, plus R2 write failures and publish bugs, in one probe.
-    //
-    // "ok" means today's artwork is published, or it is still before
-    // HEALTH_GRACE_HOUR_UTC and yesterday's is the newest there can be.
     if (path === "/api/health") {
-      let today: string;
-      try {
-        today = await getToday(bucket);
-      } catch (err) {
-        // Never published, or R2 is down — either way this probe must report
-        // unhealthy rather than the 404 the generic handler would produce.
-        const reason = err instanceof NoLatestError ? "no artwork published" : "storage unavailable";
-        return new Response(JSON.stringify({ status: "unhealthy", error: reason }), {
-          status: 503,
-          headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders() },
-        });
-      }
-      const publishedMs = Date.parse(`${today}T00:00:00Z`);
-      const staleDays = Number.isNaN(publishedMs)
-        ? null
-        : Math.floor((Date.now() - publishedMs) / 86_400_000);
-      // Yesterday's artwork is current only until today's had its chance:
-      // the 04:00 UTC run and its 10:00 retry. Past the grace hour it means
-      // today's publish did not happen, and the probe must say so the same
-      // day, not at the following midnight.
-      const healthy =
-        staleDays !== null &&
-        (staleDays <= 0 ||
-          (staleDays === 1 && new Date().getUTCHours() < HEALTH_GRACE_HOUR_UTC));
-      return new Response(
-        JSON.stringify({ status: healthy ? "ok" : "stale", date: today, stale_days: staleDays }),
-        {
-          status: healthy ? 200 : 503,
-          headers: {
-            "Content-Type": "application/json",
-            "Cache-Control": "no-store",
-            ...corsHeaders(),
-          },
-        },
-      );
+      return serveHealth(bucket);
     }
 
     // GET|HEAD /api/archive → the dates that have published artwork
