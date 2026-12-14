@@ -380,12 +380,21 @@ async function stripBaseline(
   return { obj, contentType: "image/jpeg" };
 }
 
+/**
+ * Which encoding of an image a request asks for: the negotiated format, or
+ * one of the JPEG variants named in the query (`?progressive=true`,
+ * `?strip=true`). They travel together through every image lookup.
+ */
+interface ImageVariant {
+  format: ImageFormat;
+  progressive: boolean;
+  strip: boolean;
+}
+
 async function getImageObject(
   bucket: R2Bucket,
   basePath: string,
-  format: ImageFormat,
-  progressive: boolean = false,
-  strip: boolean = false,
+  { format, progressive, strip }: ImageVariant,
 ): Promise<{ obj: R2ObjectBody; contentType: string } | null> {
   // Privacy wins over progressive: both flags means "no EXIF", and the
   // progressive asset is the one that still has it.
@@ -428,9 +437,7 @@ async function getImageObject(
 async function headImageObject(
   bucket: R2Bucket,
   basePath: string,
-  format: ImageFormat,
-  progressive = false,
-  strip = false,
+  { format, progressive, strip }: ImageVariant,
 ): Promise<{ head: R2Object; key: string; contentType: string } | null> {
   // Same order as getImageObject. The strip fallback's ETag is derived from
   // the baseline head, so a conditional request does not download the image.
@@ -859,9 +866,7 @@ async function serveImage(
   request: Request,
   bucket: R2Bucket,
   basePath: string,
-  format: ImageFormat,
-  progressive: boolean,
-  strip: boolean,
+  variant: ImageVariant,
   today: boolean,
   notFoundMsg: string,
   isHead = false,
@@ -869,7 +874,7 @@ async function serveImage(
   const ifNoneMatch = request.headers.get("If-None-Match");
 
   if (isHead || ifNoneMatch) {
-    const headResult = await headImageObject(bucket, basePath, format, progressive, strip);
+    const headResult = await headImageObject(bucket, basePath, variant);
     if (!headResult) return notFound(notFoundMsg);
     if (ifNoneMatch && etagMatches(ifNoneMatch, headResult.head.httpEtag)) {
       return notModified(headResult.head.httpEtag, today);
@@ -889,7 +894,7 @@ async function serveImage(
     // baseline JPEG; bucket.get(key) would serve the EXIF that rewrite removes.
   }
 
-  const result = await getImageObject(bucket, basePath, format, progressive, strip);
+  const result = await getImageObject(bucket, basePath, variant);
   if (!result) return notFound(notFoundMsg);
   return imageResponse(result.obj, result.contentType, today);
 }
@@ -1012,11 +1017,59 @@ export default {
   },
 };
 
+/**
+ * GET /api/health → publish freshness, for an external uptime monitor.
+ *
+ * The failure mode with no signal at all is the cron simply not running:
+ * GitHub disables scheduled workflows after 60 days of repo inactivity,
+ * and a skipped or failed schedule produces no run, so the ntfy hooks in
+ * generate.yml never fire. Staleness measured at the serving end catches
+ * that, plus R2 write failures and publish bugs, in one probe.
+ *
+ * "ok" means today's artwork is published, or it is still before
+ * HEALTH_GRACE_HOUR_UTC and yesterday's is the newest there can be.
+ */
+async function serveHealth(bucket: R2Bucket): Promise<Response> {
+  let today: string;
+  try {
+    today = await getToday(bucket);
+  } catch (err) {
+    // Never published, or R2 is down — either way this probe must report
+    // unhealthy rather than the 404 the generic handler would produce.
+    const reason = err instanceof NoLatestError ? "no artwork published" : "storage unavailable";
+    return new Response(JSON.stringify({ status: "unhealthy", error: reason }), {
+      status: 503,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders() },
+    });
+  }
+  const publishedMs = Date.parse(`${today}T00:00:00Z`);
+  const staleDays = Number.isNaN(publishedMs)
+    ? null
+    : Math.floor((Date.now() - publishedMs) / 86_400_000);
+  // Yesterday's artwork is current only until today's had its chance:
+  // the 04:00 UTC run and its 10:00 retry. Past the grace hour it means
+  // today's publish did not happen, and the probe must say so the same
+  // day, not at the following midnight.
+  const healthy =
+    staleDays !== null &&
+    (staleDays <= 0 ||
+      (staleDays === 1 && new Date().getUTCHours() < HEALTH_GRACE_HOUR_UTC));
+  return new Response(
+    JSON.stringify({ status: healthy ? "ok" : "stale", date: today, stale_days: staleDays }),
+    {
+      status: healthy ? 200 : 503,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...corsHeaders(),
+      },
+    },
+  );
+}
+
 async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
-    const progressive = isProgressive(url);
-    const strip = isStrip(url);
 
     // Telemetry endpoints — handled separately (POST only, origin-gated CORS)
     if (path === "/api/vitals" || path === "/api/err") {
@@ -1037,52 +1090,8 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     // as a 503, like any other storage fault.
     const bucket = storageFor(env, ctx);
 
-    // GET /api/health → publish freshness, for an external uptime monitor.
-    //
-    // The failure mode with no signal at all is the cron simply not running:
-    // GitHub disables scheduled workflows after 60 days of repo inactivity,
-    // and a skipped or failed schedule produces no run, so the ntfy hooks in
-    // generate.yml never fire. Staleness measured at the serving end catches
-    // that, plus R2 write failures and publish bugs, in one probe.
-    //
-    // "ok" means today's artwork is published, or it is still before
-    // HEALTH_GRACE_HOUR_UTC and yesterday's is the newest there can be.
     if (path === "/api/health") {
-      let today: string;
-      try {
-        today = await getToday(bucket);
-      } catch (err) {
-        // Never published, or R2 is down — either way this probe must report
-        // unhealthy rather than the 404 the generic handler would produce.
-        const reason = err instanceof NoLatestError ? "no artwork published" : "storage unavailable";
-        return new Response(JSON.stringify({ status: "unhealthy", error: reason }), {
-          status: 503,
-          headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders() },
-        });
-      }
-      const publishedMs = Date.parse(`${today}T00:00:00Z`);
-      const staleDays = Number.isNaN(publishedMs)
-        ? null
-        : Math.floor((Date.now() - publishedMs) / 86_400_000);
-      // Yesterday's artwork is current only until today's had its chance:
-      // the 04:00 UTC run and its 10:00 retry. Past the grace hour it means
-      // today's publish did not happen, and the probe must say so the same
-      // day, not at the following midnight.
-      const healthy =
-        staleDays !== null &&
-        (staleDays <= 0 ||
-          (staleDays === 1 && new Date().getUTCHours() < HEALTH_GRACE_HOUR_UTC));
-      return new Response(
-        JSON.stringify({ status: healthy ? "ok" : "stale", date: today, stale_days: staleDays }),
-        {
-          status: healthy ? 200 : 503,
-          headers: {
-            "Content-Type": "application/json",
-            "Cache-Control": "no-store",
-            ...corsHeaders(),
-          },
-        },
-      );
+      return serveHealth(bucket);
     }
 
     // GET|HEAD /api/archive → the dates that have published artwork
@@ -1099,12 +1108,16 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
       return errorResponse(400, "Unsupported format. Use avif, webp, jpeg, or auto");
     }
 
-    const format = negotiateFormat(request, url);
+    const variant: ImageVariant = {
+      format: negotiateFormat(request, url),
+      progressive: isProgressive(url),
+      strip: isStrip(url),
+    };
 
     // GET|HEAD /api/today → stylized image
     if (path === "/api/today") {
       const today = await getToday(bucket);
-      return serveImage(request, bucket, `stylized/${datePath(today)}`, format, progressive, strip, true, "No image for today", isHead);
+      return serveImage(request, bucket, `stylized/${datePath(today)}`, variant, true, "No image for today", isHead);
     }
 
     // GET|HEAD /api/today.json → metadata
@@ -1151,13 +1164,13 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     // GET|HEAD /api/:date/original → original image
     const origMatch = path.match(/^\/api\/(\d{4}-\d{2}-\d{2})\/original$/);
     if (origMatch) {
-      return serveImage(request, bucket, `originals/${datePath(origMatch[1])}`, format, progressive, strip, false, `No original for ${origMatch[1]}`, isHead);
+      return serveImage(request, bucket, `originals/${datePath(origMatch[1])}`, variant, false, `No original for ${origMatch[1]}`, isHead);
     }
 
     // GET|HEAD /api/:date → stylized image for date
     const dateMatch = path.match(/^\/api\/(\d{4}-\d{2}-\d{2})$/);
     if (dateMatch) {
-      return serveImage(request, bucket, `stylized/${datePath(dateMatch[1])}`, format, progressive, strip, false, `No image for ${dateMatch[1]}`, isHead);
+      return serveImage(request, bucket, `stylized/${datePath(dateMatch[1])}`, variant, false, `No image for ${dateMatch[1]}`, isHead);
     }
 
     return notFound("Not found. Try /api/today, /api/YYYY-MM-DD, /api/archive, or /api/feed.atom");
