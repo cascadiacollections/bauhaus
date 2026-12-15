@@ -9,9 +9,19 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { datesToRecord, historyDays, historyPaths, recordedThrough, recordHistory, type HistoryEnv } from "../../src/history";
+import {
+  datesToRecord,
+  historyDays,
+  historyMessage,
+  historyPaths,
+  pendingDates,
+  recordedThrough,
+  recordHistory,
+  type HistoryEnv,
+} from "../../src/history";
 import { isCalendarDate, locateKey } from "../../src/storage";
 import { fc, FUZZ_TIMEOUT, runs } from "./config";
+import { GitServer } from "./git-server";
 
 const DAY_MS = 86_400_000;
 
@@ -68,6 +78,22 @@ describe("fuzz: history helpers", () => {
     expect(recordedThrough(undefined)).toBeNull();
   });
 
+  it("historyMessage round-trips through recordedThrough and pendingDates", () => {
+    fc.assert(
+      fc.property(instant, fc.array(instant, { maxLength: 5 }), fc.string({ maxLength: 30 }), (when, others, noise) => {
+        const through = isoDay(when.getTime());
+        const pending = others.map((d) => isoDay(d.getTime()));
+        const message = historyMessage(through, pending);
+        expect(recordedThrough(message)).toBe(through);
+        expect(pendingDates(message)).toEqual(pending);
+        // Text that is not a well-formed Pending line yields no dates, and never throws.
+        for (const d of pendingDates(noise)) expect(d).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        if (!/^Pending:/m.test(noise)) expect(pendingDates(noise)).toEqual([]);
+      }),
+    );
+    expect(pendingDates(undefined)).toEqual([]);
+  });
+
   it("historyDays is a positive integer or a described error", () => {
     fc.assert(
       fc.property(
@@ -112,6 +138,10 @@ describe("fuzz: recordHistory", () => {
         now: fc.constant(now),
         days: fc.integer({ min: 1, max: 10 }),
         recorded: recordedDate(now),
+        // Days the previous commit listed as not yet published.
+        pending: fc.uniqueArray(fc.integer({ min: 1, max: 12 }), { maxLength: 4 }).map((backs) =>
+          backs.map((back) => isoDay(now.getTime() - back * DAY_MS)).sort(),
+        ),
         headMessage: fc.constantFrom<"recorded" | "other" | "empty">("recorded", "recorded", "other", "empty"),
         // Which of the last 14 days are published, and with which of their three objects.
         published: fc.array(fc.tuple(fc.integer({ min: 0, max: 13 }), fc.subarray([0, 1, 2], { minLength: 1 })), { maxLength: 8 }),
@@ -119,7 +149,7 @@ describe("fuzz: recordHistory", () => {
     );
 
     await fc.assert(
-      fc.asyncProperty(scenario, async ({ now, days, recorded, headMessage, published }) => {
+      fc.asyncProperty(scenario, async ({ now, days, recorded, pending, headMessage, published }) => {
         const objects = new Map<string, string>();
         for (const [back, which] of published) {
           const day = isoDay(now.getTime() - back * DAY_MS);
@@ -135,7 +165,7 @@ describe("fuzz: recordHistory", () => {
         } as unknown as R2Bucket;
 
         const message =
-          headMessage === "recorded" && recorded !== null ? `Record history through ${recorded}` : "Initial commit";
+          headMessage === "recorded" && recorded !== null ? historyMessage(recorded, pending) : "Initial commit";
         const head = headMessage === "empty" ? null : { hash: "a".repeat(40), treeHash: "b".repeat(40), message };
         const after = head ? recordedThrough(head.message) : null;
         const repo = {
@@ -155,7 +185,8 @@ describe("fuzz: recordHistory", () => {
 
         const result = await recordHistory(env, now, bucket);
 
-        const window = datesToRecord(now, after, days);
+        const listed = new Set(head ? pendingDates(head.message) : []);
+        const window = datesToRecord(now, null, days).filter((day) => after === null || day > after || listed.has(day));
         const expected = window.filter((day) => historyPaths(day).some(([key]) => objects.has(key)));
         expect(result.dates).toEqual(expected);
         expect(result.parent).toBe(head?.hash ?? null);
@@ -171,6 +202,87 @@ describe("fuzz: recordHistory", () => {
         }
       }),
       runs(0.5),
+    );
+  });
+});
+
+describe("fuzz: history over many days", () => {
+  // Days are published late, out of order or never; the cron runs zero to
+  // three times a day and some pushes fail. After every successful run the
+  // repo must hold every day inside the window that storage could serve at
+  // that moment, from the first day the history started with; and no run may
+  // read a day the repo already holds.
+  const START = Date.UTC(2026, 10, 1);
+
+  const schedule = fc.record({
+    days: fc.integer({ min: 1, max: 6 }),
+    span: fc.integer({ min: 2, max: 14 }),
+    // For each of the first `span` days: published how many days late, or never.
+    lateness: fc.array(
+      fc.oneof(
+        { weight: 3, arbitrary: fc.constant(0) },
+        { weight: 2, arbitrary: fc.integer({ min: 1, max: 8 }) },
+        { weight: 1, arbitrary: fc.constant(null) },
+      ),
+      { minLength: 14, maxLength: 14 },
+    ),
+    // How many runs each day (usually the one cron), and whether each run's push fails.
+    runsPerDay: fc.array(fc.oneof({ weight: 4, arbitrary: fc.constant(1) }, { weight: 1, arbitrary: fc.integer({ min: 0, max: 3 }) }), {
+      minLength: 22,
+      maxLength: 22,
+    }),
+    failures: fc.array(fc.boolean(), { minLength: 66, maxLength: 66 }),
+  });
+
+  it("records every day it could see in its window, and never re-reads one it holds", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
+      fc.asyncProperty(schedule, async ({ days, span, lateness, runsPerDay, failures }) => {
+        const git = new GitServer();
+        vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => git.receive(init.body as Uint8Array));
+        const env = {
+          HISTORY: { get: async () => git.repo() } as unknown as Artifacts,
+          HISTORY_REPO: "bauhaus-history",
+          HISTORY_DAYS: String(days),
+        } as HistoryEnv;
+
+        const dayOf = (n: number) => isoDay(START + n * DAY_MS);
+        const publishedOn = new Map<string, number>();
+        lateness.slice(0, span).forEach((late, n) => {
+          if (late !== null) publishedOn.set(dayOf(n), n + late);
+        });
+        const held = () => new Set(Object.keys(git.files()).map((path) => path.slice(0, 10).replaceAll("/", "-")));
+        let first: string | null = null;
+        let run = 0;
+
+        for (let today = 0; today < runsPerDay.length; today++) {
+          for (let r = 0; r < runsPerDay[today]; r++) {
+            const now = new Date(START + today * DAY_MS + (11 * 60 + 30 + r) * 60_000);
+            const visible = (date: string) => (publishedOn.get(date) ?? Infinity) <= today;
+            const before = held();
+            const reads: string[] = [];
+            const bucket = {
+              get: async (key: string) => {
+                const date = key.match(/(\d{4})\/(\d{2})\/(\d{2})/)!.slice(1).join("-");
+                reads.push(date);
+                return visible(date) ? { arrayBuffer: async () => new TextEncoder().encode(key).buffer } : null;
+              },
+            } as unknown as R2Bucket;
+            if (failures[run++ % failures.length]) git.failNext = new Response("boom", { status: 500 });
+
+            const ok = await recordHistory(env, now, bucket).then(() => true, () => false);
+
+            for (const date of reads) expect(before.has(date)).toBe(false);
+            if (!ok) continue;
+            const after = held();
+            first ??= [...after].sort()[0] ?? null;
+            for (const date of datesToRecord(now, null, days)) {
+              if (first !== null && date >= first && visible(date)) expect(after.has(date)).toBe(true);
+            }
+          }
+        }
+      }),
+      // About 0.2 s a run (each push is decoded by the in-memory server).
+      runs(0.05),
     );
   });
 });
