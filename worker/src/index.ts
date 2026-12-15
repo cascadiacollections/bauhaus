@@ -47,7 +47,7 @@ import {
 } from "./feed";
 import { recordHistory, type HistoryEnv } from "./history";
 import { stripJpegMetadata } from "./jpeg";
-import { storageFor, type StorageEnv } from "./storage";
+import { objectBytes, storageFor, type StorageEnv } from "./storage";
 
 interface Env extends StorageEnv {
   WEB_VITALS: AnalyticsEngineDataset;
@@ -321,26 +321,6 @@ export function strippedVariantEtag(httpEtag: string | undefined): string {
     .replaceAll('"', "")
     .trim();
   return `"strip-${inner || "none"}"`;
-}
-
-async function objectBytes(obj: R2ObjectBody): Promise<Uint8Array> {
-  if (typeof obj.arrayBuffer === "function") {
-    return new Uint8Array(await obj.arrayBuffer());
-  }
-  const reader = obj.body.getReader();
-  const chunks: Uint8Array[] = [];
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) chunks.push(value);
-  }
-  const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 function bytesStream(bytes: Uint8Array): ReadableStream {
@@ -728,13 +708,29 @@ function notModifiedSince(ifModifiedSince: string, lastModifiedMs: number): bool
   return !Number.isNaN(since) && Math.floor(lastModifiedMs / 1000) * 1000 <= since;
 }
 
-/** Reads the metadata for each date in parallel, skipping any that have gone missing. */
+/**
+ * Reads the metadata for each date in parallel, skipping any that have gone
+ * missing. Metadata that is not a JSON object renders as an entry with no
+ * details: the day's art exists, and the file is immutable, so failing the
+ * request would take the whole feed down until the day aged out of it.
+ */
 async function loadFeedEntries(bucket: R2Bucket, dates: string[]): Promise<FeedEntryInput[]> {
   const loaded = await Promise.all(
     dates.map(async (date) => {
       const obj = await bucket.get(`metadata/${datePath(date)}.json`);
       if (!obj) return null;
-      return { date, meta: await obj.json<FeedMetadata>() };
+      // Only bytes that arrived and do not parse (SyntaxError) fall back. A
+      // failed read still throws, as a 503: the feed's ETag covers only the
+      // dates, so a reader would keep a detail-less entry from a passing fault.
+      const meta = await obj.json<unknown>().catch((err: unknown) => {
+        if (err instanceof SyntaxError) return null;
+        throw err;
+      });
+      if (typeof meta === "object" && meta !== null && !Array.isArray(meta)) {
+        return { date, meta: meta as FeedMetadata };
+      }
+      console.error(`metadata for ${date} is not a JSON object`);
+      return { date, meta: {} };
     }),
   );
   return loaded.filter((e): e is FeedEntryInput => e !== null);

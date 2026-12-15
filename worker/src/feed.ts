@@ -88,8 +88,8 @@ function escapeHtml(value: string): string {
 }
 
 /** Only absolute http(s) links make it into the feed; anything else is dropped. */
-function safeUrl(value: string | undefined): string | null {
-  if (!value) return null;
+function safeUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !value) return null;
   try {
     const url = new URL(value);
     return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
@@ -98,11 +98,15 @@ function safeUrl(value: string | undefined): string | null {
   }
 }
 
-function clean(value: string | undefined): string {
+function clean(value: unknown): string {
+  // Metadata is JSON written once and never rewritten, so a field of the
+  // wrong type stays wrong for every feed that includes the day. A number is
+  // still text (a date of 1889); null, booleans, arrays and objects are not.
+  const text = typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
   // Dropped here as well as in escapeXml: a title made only of characters XML
   // forbids is no title at all, and has to reach the fallbacks below rather
   // than be printed as an empty element.
-  return (value ?? "").replace(INVALID_XML_CHARS, "").replace(/\s+/g, " ").trim();
+  return text.replace(INVALID_XML_CHARS, "").replace(/\s+/g, " ").trim();
 }
 
 /** The scheme-canonical origin feed URLs are built from. Never http. */
@@ -128,7 +132,10 @@ function rfc3339(ms: number): string {
  */
 export function entryTimestamp(entry: FeedEntryInput, nowMs: number): number {
   const midnight = Date.parse(`${entry.date}T00:00:00Z`);
-  const generated = Date.parse(entry.meta.generated_at ?? "");
+  // Strings only: Date.parse converts its argument, and a JSON object such as
+  // {"toString": null} cannot be converted, so it threw.
+  const raw: unknown = entry.meta.generated_at;
+  const generated = typeof raw === "string" ? Date.parse(raw) : NaN;
   if (
     !Number.isNaN(generated) &&
     generated >= midnight &&
@@ -180,7 +187,9 @@ export function entryContent(entry: FeedEntryInput, origin: string): string {
   // cache by URL and ignore Vary, so one reader asking for AVIF could hand
   // AVIF to every client behind the same proxy.
   const imgSrc = `${origin}/api/${entry.date}?format=jpeg`;
-  const stylized = m.variants?.find((v) => v.type === "stylized");
+  const stylized = Array.isArray(m.variants)
+    ? m.variants.find((v) => typeof v === "object" && v !== null && v.type === "stylized")
+    : undefined;
   const size =
     stylized && Number.isInteger(stylized.width) && Number.isInteger(stylized.height)
       ? ` width="${stylized.width}" height="${stylized.height}"`

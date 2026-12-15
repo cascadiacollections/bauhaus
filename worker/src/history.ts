@@ -14,7 +14,7 @@
  */
 
 import { commitFiles, readHead, type CommitResult } from "./git-commit";
-import { storageFor, type StorageEnv } from "./storage";
+import { objectBytes, storageFor, type StorageEnv } from "./storage";
 
 export interface HistoryEnv extends StorageEnv {
   HISTORY: Artifacts;
@@ -81,7 +81,7 @@ export async function recordHistory(
     for (const [key, path] of historyPaths(date)) {
       const obj = await bucket.get(key);
       if (!obj) continue;
-      files[path] = new Uint8Array(await obj.arrayBuffer());
+      files[path] = await objectBytes(obj);
       found = true;
     }
     if (found) dates.push(date);
