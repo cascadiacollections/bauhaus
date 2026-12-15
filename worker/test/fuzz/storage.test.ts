@@ -11,10 +11,10 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { dateFromMetadataKey } from "../../src/index";
-import { GitHubReleasesBucket, isCalendarDate, locateKey, StorageError } from "../../src/storage";
-import { fc, FUZZ_TIMEOUT } from "./config";
-import { DOWNLOAD_BASE, IMMUTABLE, REPO, serve, UPSTREAM_URL } from "./github";
+import worker, { dateFromMetadataKey } from "../../src/index";
+import { GitHubReleasesBucket, isCalendarDate, locateKey, objectHttpMetadata, StorageError } from "../../src/storage";
+import { fc, FUZZ_TIMEOUT, runs } from "./config";
+import { DOWNLOAD_BASE, FakeCache, IMMUTABLE, publish, REPO, serve, UPSTREAM_URL } from "./github";
 
 const TODAY = "2026-11-08";
 const NOW = () => new Date(`${TODAY}T12:00:00Z`);
@@ -188,6 +188,92 @@ describe("fuzz: GitHubReleasesBucket over malformed release metadata", () => {
           }
         },
       ),
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// objects.json values that become response headers
+// ---------------------------------------------------------------------------
+
+/** A header-ish string: directives, separators, quotes, and the characters a header may not carry. */
+const headerText = fc
+  .array(
+    fc.oneof(
+      { weight: 3, arbitrary: fc.constantFrom("public", "max-age=60", "immutable", "no-store", "image/webp", "a=\"b c\"", "; q=1") },
+      { weight: 2, arbitrary: fc.constantFrom(",", ", ", ";", "=", "\"", "\\", " ", "\t", "/", "") },
+      { weight: 2, arbitrary: fc.constantFrom("\r\n", "\n", "\r", "\u0000", "\u007f", "\u0085", "é", "\u2028", "😀", "\ud800", "\r\nSet-Cookie: a=b") },
+      { weight: 1, arbitrary: fc.string({ maxLength: 8 }) },
+      { weight: 1, arbitrary: fc.string({ unit: "binary", maxLength: 4 }) },
+    ),
+    { maxLength: 8 },
+  )
+  .map((parts) => parts.join(""));
+
+const headerField = fc.oneof(
+  { weight: 4, arbitrary: headerText },
+  { weight: 1, arbitrary: fc.jsonValue({ maxDepth: 1 }) },
+  { weight: 1, arbitrary: fc.constant("x".repeat(257)) },
+);
+
+/** Header values a client can receive: visible ASCII, space and tab, nothing else. */
+const SAFE_HEADER = /^[\t\x20-\x7e]*$/;
+
+describe("fuzz: objects.json values used as headers", () => {
+  it("objectHttpMetadata passes on only values Headers accepts and a client can read", () => {
+    fc.assert(
+      fc.property(headerField, headerField, (contentType, cacheControl) => {
+        const meta = objectHttpMetadata({ contentType, cacheControl });
+        for (const [given, kept] of [[contentType, meta.contentType], [cacheControl, meta.cacheControl]]) {
+          if (kept === undefined) continue;
+          expect(kept).toBe(given);
+          expect(kept).toMatch(SAFE_HEADER);
+          expect(kept).toBe((kept as string).trim());
+          expect(() => new Headers({ "X-Value": kept as string })).not.toThrow();
+        }
+      }),
+    );
+  });
+
+  it("every route answers, with the entry's Cache-Control or the immutable one", { timeout: FUZZ_TIMEOUT }, async () => {
+    const date = "2026-11-07";
+    const base = await publish([
+      { date, dates: [date], assets: { "stylized.jpg": "jpeg", "metadata.json": `{"date": "${date}"}`, "metadata.json.sig": "sig" } },
+      { date: TODAY, dates: [TODAY, date], assets: { "stylized.jpg": "jpeg", "metadata.json": `{"date": "${TODAY}"}` } },
+    ]);
+    const env = {
+      ASSETS_REPO: REPO,
+      WEB_VITALS: { writeDataPoint() {} } as unknown as AnalyticsEngineDataset,
+      WEB_ERRORS: { writeDataPoint() {} } as unknown as AnalyticsEngineDataset,
+      ALLOWED_ORIGINS: "",
+    };
+    const fields = fc.record(
+      { contentType: headerField, cacheControl: headerField, size: fc.jsonValue({ maxDepth: 1 }), uploaded: fc.jsonValue({ maxDepth: 1 }) },
+      { requiredKeys: [] },
+    );
+
+    await fc.assert(
+      fc.asyncProperty(fields, fc.constantFrom("", "?format=jpeg", ".json", ".json.sig"), fc.constantFrom("GET", "HEAD"), async (override, route, method) => {
+        const files = new Map(base);
+        const url = `${DOWNLOAD_BASE}/art-${date}/objects.json`;
+        const objects = JSON.parse(new TextDecoder().decode(files.get(url))) as Record<string, Record<string, unknown>>;
+        for (const entry of Object.values(objects)) {
+          for (const field of ["contentType", "cacheControl", "size", "uploaded"]) delete entry[field];
+          Object.assign(entry, override);
+        }
+        files.set(url, new TextEncoder().encode(JSON.stringify(objects)));
+        serve(files);
+        vi.stubGlobal("caches", { default: new FakeCache() });
+
+        const res = await worker.fetch(new Request(`https://bauhaus.example/api/${date}${route}`, { method }), env, undefined);
+
+        expect(res.status).toBe(200);
+        for (const [, value] of res.headers) expect(value).toMatch(SAFE_HEADER);
+        const cc = res.headers.get("Cache-Control");
+        const kept = objectHttpMetadata(override).cacheControl;
+        expect(cc === IMMUTABLE || (kept !== undefined && cc === kept)).toBe(true);
+      }),
+      runs(0.5),
     );
   });
 });

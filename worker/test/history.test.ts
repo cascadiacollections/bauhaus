@@ -4,7 +4,9 @@ import { commitFiles } from "../src/git-commit";
 import {
   datesToRecord,
   historyDays,
+  historyMessage,
   historyPaths,
+  pendingDates,
   recordedThrough,
   recordHistory,
   type HistoryEnv,
@@ -160,6 +162,26 @@ describe("recordedThrough", () => {
   });
 });
 
+describe("pendingDates / historyMessage", () => {
+  it("writes the days still missing on a Pending line, and only when there are some", () => {
+    expect(historyMessage("2026-10-04", [])).toBe("Record history through 2026-10-04");
+    expect(historyMessage("2026-10-04", ["2026-10-01", "2026-10-03"])).toBe(
+      "Record history through 2026-10-04\n\nPending: 2026-10-01 2026-10-03",
+    );
+  });
+
+  it("reads the Pending line back, and nothing from a message without one", () => {
+    expect(pendingDates("Record history through 2026-10-04\n\nPending: 2026-10-01 2026-10-03")).toEqual([
+      "2026-10-01",
+      "2026-10-03",
+    ]);
+    expect(pendingDates("Record history through 2026-10-04")).toEqual([]);
+    expect(pendingDates("Pending:")).toEqual([]);
+    expect(pendingDates("Pending: soon")).toEqual([]);
+    expect(pendingDates(undefined)).toEqual([]);
+  });
+});
+
 describe("datesToRecord", () => {
   const now = new Date("2026-10-02T11:30:00Z");
 
@@ -228,6 +250,43 @@ describe("recordHistory", () => {
     expect(repo.readTree).not.toHaveBeenCalled();
     expect(repo.createToken).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("looks again at a pending day before the last recorded one", async () => {
+    const push = vi.fn(async () => acceptedPush());
+    vi.stubGlobal("fetch", push);
+    const head = {
+      hash: "a".repeat(40),
+      treeHash: "b".repeat(40),
+      message: "Record history through 2026-10-04\n\nPending: 2026-10-03",
+    };
+    const { env, bucket } = makeEnv(head);
+
+    const result = await recordHistory(env, now);
+
+    expect(result.dates).toEqual(["2026-10-03"]);
+    // Only the pending day is read; 10-04 and before were recorded.
+    expect(bucket.get).toHaveBeenCalledTimes(3);
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads a pending day while it is in the window, and not after", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => acceptedPush()));
+    // 10-01 is missing and pending; 10-02 is not recorded; 09-20 is long gone.
+    const head = {
+      hash: "a".repeat(40),
+      treeHash: "b".repeat(40),
+      message: "Record history through 2026-10-01\n\nPending: 2026-09-20 2026-10-01",
+    };
+    const { env, bucket } = makeEnv(head);
+    env.HISTORY_DAYS = "4";
+
+    const result = await recordHistory(env, now);
+
+    expect(result.dates).toEqual(["2026-10-02", "2026-10-03", "2026-10-04"]);
+    const keys = (bucket.get as ReturnType<typeof vi.fn>).mock.calls.map(([key]) => key);
+    expect(keys.some((k: string) => k.includes("2026/09/20"))).toBe(false);
+    expect(keys.filter((k: string) => k.includes("2026/10/01"))).toHaveLength(3);
   });
 
   it("backfills the whole window into an empty repo", async () => {

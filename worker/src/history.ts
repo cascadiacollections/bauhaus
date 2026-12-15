@@ -11,6 +11,12 @@
  * log entry and only looks at later dates. A day with nothing new costs one
  * log call and a few storage reads; a day that records costs about eight Artifacts
  * operations. A failed run is caught up by the next, up to HISTORY_DAYS back.
+ *
+ * A day can be published after a later one (a failed generation re-run the
+ * next morning). The commit that moves past such a gap lists the missing days
+ * on a `Pending:` line, and later runs look at those days again until they
+ * are recorded or leave the window, so the message stays the only state and
+ * a gap costs one 404 per run, not a re-read of the days around it.
  */
 
 import { commitFiles, readHead, type CommitResult } from "./git-commit";
@@ -45,6 +51,18 @@ export function recordedThrough(message: string | undefined): string | null {
   return match ? match[1] : null;
 }
 
+/** Dates on the head commit's `Pending:` line: days before its newest that were not published yet. */
+export function pendingDates(message: string | undefined): string[] {
+  const line = message?.match(/^Pending:((?: \d{4}-\d{2}-\d{2})+)$/m);
+  return line ? line[1].trim().split(" ") : [];
+}
+
+/** The commit message for a history commit recording through `through`, with days still missing before it. */
+export function historyMessage(through: string, pending: string[]): string {
+  const message = `Record history through ${through}`;
+  return pending.length > 0 ? `${message}\n\nPending: ${pending.join(" ")}` : message;
+}
+
 /** UTC dates after `after` (exclusive), at most `days` back from `now`, oldest first. */
 export function datesToRecord(now: Date, after: string | null, days: number): string[] {
   const dates: string[] = [];
@@ -74,9 +92,17 @@ export async function recordHistory(
   const head = await readHead(repo);
   const noChange = { commit: null, parent: head?.hash ?? null, dates: [] };
 
+  const through = recordedThrough(head?.message);
+  // Days at or before `through` were all recorded except the pending ones,
+  // which are looked at again while they are inside the window.
+  const window = datesToRecord(now, null, days);
+  const pending = new Set(pendingDates(head?.message));
+  const toCheck = window.filter((date) => through === null || date > through || pending.has(date));
+
   const files: Record<string, Uint8Array> = {};
   const dates: string[] = [];
-  for (const date of datesToRecord(now, recordedThrough(head?.message), days)) {
+  const missing: string[] = [];
+  for (const date of toCheck) {
     let found = false;
     for (const [key, path] of historyPaths(date)) {
       const obj = await bucket.get(key);
@@ -85,10 +111,19 @@ export async function recordHistory(
       found = true;
     }
     if (found) dates.push(date);
+    else missing.push(date);
   }
   if (dates.length === 0) return noChange;
 
-  const message = `Record history through ${dates[dates.length - 1]}`;
+  const newest = dates[dates.length - 1];
+  const recorded = through !== null && through > newest ? through : newest;
+  // Pending: a missing day between what was recorded before and what is now.
+  // One after `recorded` needs no note (the next run looks there anyway), and
+  // in an empty repo neither does one before the oldest day found, which is
+  // before the history starts.
+  const from = through ?? dates[0];
+  const stillPending = missing.filter((date) => pending.has(date) || (date > from && date < recorded));
+  const message = historyMessage(recorded, stillPending);
   const result = await commitFiles(repo, files, message, AUTHOR, { head });
   return { ...result, dates };
 }

@@ -152,7 +152,9 @@ Images stay in the GitHub releases. Clone it with any Git client and a repo toke
 `git log -p` shows exactly what was published and when. Each commit message
 names the newest date it records, so a run only reads one log entry plus the
 days after it, and a missed day is caught up by the next run (up to
-`HISTORY_DAYS`, default 7, back). See `worker/src/history.ts`.
+`HISTORY_DAYS`, default 7, back). A day published after a later one was
+recorded is listed on the commit's `Pending:` line and picked up by a later
+run while it is inside that window. See `worker/src/history.ts`.
 
 Fetch each date's metadata or image with the regular endpoints:
 

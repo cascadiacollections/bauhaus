@@ -128,6 +128,41 @@ export interface ObjectEntry {
   uploaded: string;
 }
 
+// objects.json is read over the network on every request, and these fields
+// become response headers (writeHttpMetadata, and every route's
+// Cache-Control). Workers throws on a header value with a line break or a
+// control character, which turned the object into a 503 for as long as the
+// release is cached; a number or an object went out as a bogus header. So a
+// value is passed on only if it has the header's own grammar (RFC 9110 media
+// type, RFC 9111 Cache-Control directives), and otherwise left out: the
+// routes then use their own Content-Type and the publisher's immutable
+// Cache-Control, which is what upload.py always writes.
+const TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const QUOTED = '"(?:[\\t \\x21\\x23-\\x5b\\x5d-\\x7e]|\\\\[\\t \\x20-\\x7e])*"';
+const VALUE = `(?:${TOKEN}|${QUOTED})`;
+const MEDIA_TYPE = new RegExp(`^${TOKEN}/${TOKEN}(?:[ \\t]*;[ \\t]*${TOKEN}=${VALUE})*$`);
+const DIRECTIVE = `${TOKEN}(?:=${VALUE})?`;
+const CACHE_CONTROL = new RegExp(`^${DIRECTIVE}(?:[ \\t]*,[ \\t]*${DIRECTIVE})*$`);
+/** Far above anything the publisher writes (55 bytes), far below a header limit. */
+const MAX_HEADER_LENGTH = 256;
+
+function headerValue(value: unknown, grammar: RegExp): string | undefined {
+  return typeof value === "string" && value.length <= MAX_HEADER_LENGTH && grammar.test(value) ? value : undefined;
+}
+
+/** The HTTP metadata of an objects.json entry, keeping only values that are safe to send as headers. */
+export function objectHttpMetadata(entry: { contentType?: unknown; cacheControl?: unknown }): R2HTTPMetadata {
+  return {
+    contentType: headerValue(entry.contentType, MEDIA_TYPE),
+    cacheControl: headerValue(entry.cacheControl, CACHE_CONTROL),
+  };
+}
+
+/** An objects.json size, or null unless it is a byte count. */
+export function objectSize(value: unknown): number | null {
+  return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
+}
+
 type DayLocation = { kind: "day"; date: string; tag: string };
 type LatestLocation = { kind: "latest" };
 
@@ -173,8 +208,9 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function parseDate(value: string | null | undefined): Date {
-  const ms = value ? Date.parse(value) : NaN;
+function parseDate(value: unknown): Date {
+  // A string only: Date.parse converts anything else, and {"toString": null} throws.
+  const ms = typeof value === "string" ? Date.parse(value) : NaN;
   return new Date(Number.isNaN(ms) ? 0 : ms);
 }
 
@@ -280,10 +316,9 @@ export class GitHubReleasesBucket implements R2Bucket {
     if (loc.kind === "latest") return this.getLatest(key);
     const entry = await this.lookup(loc, key);
     if (!entry) return null;
-    return new AssetObject(key, entry.etag, entry.size, parseDate(entry.uploaded), {
-      contentType: entry.contentType,
-      cacheControl: entry.cacheControl,
-    });
+    // Without the bytes, a malformed size has nothing better to fall back to.
+    const size = objectSize(entry.size) ?? 0;
+    return new AssetObject(key, entry.etag, size, parseDate(entry.uploaded), objectHttpMetadata(entry));
   }
 
   get(key: string, options: R2GetOptions & { onlyIf: R2Conditional | Headers }): Promise<R2ObjectBody | R2Object | null>;
@@ -302,14 +337,8 @@ export class GitHubReleasesBucket implements R2Bucket {
     // Listed in objects.json but not downloadable: treat as absent, as R2
     // would for a key that is not there, rather than serving a broken body.
     if (!res) return null;
-    return new AssetObjectBody(
-      key,
-      entry.etag,
-      entry.size,
-      parseDate(entry.uploaded),
-      { contentType: entry.contentType, cacheControl: entry.cacheControl },
-      res,
-    );
+    const size = objectSize(entry.size) ?? objectSize(Number(res.headers.get("Content-Length") ?? NaN)) ?? 0;
+    return new AssetObjectBody(key, entry.etag, size, parseDate(entry.uploaded), objectHttpMetadata(entry), res);
   }
 
   /**
