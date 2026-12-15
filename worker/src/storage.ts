@@ -88,6 +88,31 @@ export function storageFor(env: StorageEnv, ctx?: WaitUntil, now?: () => Date): 
   return env.BUCKET ?? new GitHubReleasesBucket(env, ctx, now);
 }
 
+/**
+ * An object's bytes, from arrayBuffer() or, for an object that has only a
+ * body stream (a BUCKET override need not implement the rest), from the
+ * stream. Every caller that needs a whole object reads it through here.
+ */
+export async function objectBytes(obj: R2ObjectBody): Promise<Uint8Array> {
+  if (typeof obj.arrayBuffer === "function") {
+    return new Uint8Array(await obj.arrayBuffer());
+  }
+  const reader = obj.body.getReader();
+  const chunks: Uint8Array[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) chunks.push(value);
+  }
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 /** latest.json's bytes, exactly as Python's json.dumps({"date": date}) wrote them. */
 export function latestJson(date: string): string {
   return `{"date": "${date}"}`;
