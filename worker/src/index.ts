@@ -14,6 +14,7 @@
  *   GET|HEAD /api/:date.manifest.json → responsive manifest for date
  *   GET|HEAD /api/archive             → dates that have published artwork
  *   GET|HEAD /api/feed.atom           → Atom feed of the newest artwork
+ *   GET|HEAD /                        → the day viewer (newest day, or ?date=YYYY-MM-DD)
  *   POST     /api/vitals              → ingest Web Vitals RUM (Analytics Engine)
  *   POST     /api/err                 → ingest JS error RUM (Analytics Engine)
  *
@@ -47,6 +48,7 @@ import {
 } from "./feed";
 import { recordHistory, type HistoryEnv } from "./history";
 import { stripJpegMetadata } from "./jpeg";
+import { archivePosition, pageCsp, pageEtag, renderDayPage, renderMissingPage } from "./page";
 import { isCalendarDate, objectBytes, storageFor, type StorageEnv } from "./storage";
 
 interface Env extends StorageEnv {
@@ -673,6 +675,12 @@ export interface ArchivePage {
   dates: string[];
   count: number;
   total: number;
+  /**
+   * The first published day, whatever page this is, so a date picker can be
+   * bounded without walking every page (bauhaus-android#207 hard-codes it).
+   * The walk runs oldest first, so it is right even when `truncated`.
+   */
+  oldest?: string;
   next?: string;
   truncated?: true;
 }
@@ -692,6 +700,7 @@ export function buildArchivePage(
     count: page.length,
     total: listing.dates.length,
   };
+  if (listing.dates.length > 0) body.oldest = listing.dates[0];
   if (eligible.length > page.length) {
     body.next = `/api/archive?limit=${query.limit}&before=${page[page.length - 1]}`;
   }
@@ -841,6 +850,62 @@ async function serveFeed(request: Request, bucket: R2Bucket, url: URL, isHead: b
   if (entries.length === 0) throw new NoLatestError("No metadata for published dates");
   const headers = feedHeaders(etag, feedUpdated(entries, now));
   return new Response(isHead ? null : buildAtomFeed(entries, origin, now), { status: 200, headers });
+}
+
+// ---------------------------------------------------------------------------
+// Day viewer (src/page.ts)
+// ---------------------------------------------------------------------------
+
+/**
+ * GET|HEAD / — one day as a page: the newest by default, or `?date=`.
+ *
+ * A date must be in the archive before its metadata is read, so a bad or
+ * unpublished date costs only the cached date index, never a GitHub request.
+ * The page links to the days either side and its picker is bounded to the
+ * archive, so it is not immutable: it uses TODAY_CACHE, with an ETag from the
+ * date index alone (see pageEtag) so a revalidation reads no metadata.
+ */
+async function servePage(request: Request, bucket: R2Bucket, url: URL, isHead: boolean): Promise<Response> {
+  const { dates } = await listPublishedDates(bucket);
+  // An empty ?date= (a form submitted without a value) means the newest day.
+  const date = url.searchParams.get("date") || dates[dates.length - 1];
+
+  const csp = await pageCsp();
+  const html = (status: number, body: string, extra: Record<string, string> = {}): Response =>
+    new Response(isHead ? null : body, {
+      status,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": csp,
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+        ...corsHeaders(),
+        ...extra,
+      },
+    });
+
+  if (dates.length === 0) return html(404, renderMissingPage(null, null, "empty"));
+  if (!isCalendarDate(date)) {
+    const bounds = { oldest: dates[0], newest: dates[dates.length - 1] };
+    return html(400, renderMissingPage(null, bounds, "invalid"));
+  }
+  const position = archivePosition(dates, date)!;
+  if (!dates.includes(date)) return html(404, renderMissingPage(date, position, "missing"));
+
+  const origin = canonicalOrigin(url);
+  const etag = await pageEtag(date, position, origin);
+  const cached = { "Cache-Control": TODAY_CACHE, ETag: etag };
+  const ifNoneMatch = request.headers.get("If-None-Match");
+  if (ifNoneMatch !== null && etagMatches(ifNoneMatch, etag)) {
+    return new Response(null, { status: 304, headers: { ...cached, ...corsHeaders() } });
+  }
+  if (isHead) return html(200, "", cached);
+
+  // Same tolerance as the feed: unparseable bytes render as a day with no
+  // details, a failed read is a 503.
+  const meta = await loadFeedEntries(bucket, [date]);
+  if (meta.length === 0) return html(404, renderMissingPage(date, position, "missing"));
+  return html(200, renderDayPage(date, meta[0].meta, position, origin), cached);
 }
 
 /** Builds the shared response headers for image endpoints. */
@@ -1168,6 +1233,11 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     // GET|HEAD /api/feed.atom → Atom feed of the newest artwork
     if (path === "/api/feed.atom") {
       return serveFeed(request, bucket, url, isHead);
+    }
+
+    // GET|HEAD / → the day viewer
+    if (path === "/") {
+      return servePage(request, bucket, url, isHead);
     }
 
     if (hasInvalidFormat(url)) {

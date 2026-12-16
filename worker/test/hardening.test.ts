@@ -100,7 +100,7 @@ describe("dates that cannot have been published", () => {
   it("leaves dates after the latest day out of the archive and the feed", async () => {
     serve(files);
     const archive = await worker.fetch(req("/api/archive"), env());
-    expect(await archive.json()).toEqual({ dates: [TODAY, PREV], count: 2, total: 2 });
+    expect(await archive.json()).toEqual({ dates: [TODAY, PREV], count: 2, total: 2, oldest: PREV });
     const feed = await (await worker.fetch(req("/api/feed.atom"), env())).text();
     expect(feed).not.toContain("2099-01-01");
     expect(feed).not.toContain("/api/2026-11-09");

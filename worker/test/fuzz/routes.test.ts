@@ -22,6 +22,7 @@ import { stripJpegMetadata } from "../../src/jpeg";
 import { fc, FUZZ_TIMEOUT, runs } from "./config";
 import { FakeCache, IMMUTABLE, makeCtx, publish, serve, UPSTREAM_URL, type Bytes } from "./github";
 import { JPEG_SEEDS } from "./jpeg-seeds";
+import { parsePage } from "./markup";
 
 const TODAY = "2026-11-08";
 const NOW_MS = Date.parse(`${TODAY}T09:30:00Z`);
@@ -164,7 +165,7 @@ const path = fc.oneof(
 );
 
 const queryKey = fc.oneof(
-  { weight: 5, arbitrary: fc.constantFrom("format", "progressive", "strip", "limit", "before") },
+  { weight: 5, arbitrary: fc.constantFrom("format", "progressive", "strip", "limit", "before", "date") },
   { weight: 1, arbitrary: fc.constantFrom("FORMAT", "format[]", "", "__proto__") },
   { weight: 1, arbitrary: fc.string({ maxLength: 6 }) },
 );
@@ -313,10 +314,19 @@ async function send(req: Request): Promise<Seen> {
   expect(allowOrigin, label).toBe("*");
 
   const contentType = res.headers.get("Content-Type");
+  // The day viewer is a page for people: its 400 and 404 are HTML, so a
+  // browser shows them with the date picker, rather than a JSON body.
+  const page = url.pathname === "/" && (req.method === "GET" || req.method === "HEAD");
   if (res.status >= 400) {
-    expect(contentType, label).toBe("application/json");
+    expect(contentType, label).toBe(page ? "text/html; charset=utf-8" : "application/json");
     expect(res.headers.get("Cache-Control"), label).toBe("no-store");
-    if (req.method !== "HEAD") expect(JSON.parse(text), label).toEqual({ error: expect.any(String) });
+    if (req.method !== "HEAD" && !page) expect(JSON.parse(text), label).toEqual({ error: expect.any(String) });
+  }
+  if (page && req.method === "GET" && res.status !== 304) {
+    // Nothing from the query reaches the page unescaped, and it never runs script.
+    const elements = parsePage(text);
+    expect(elements.filter((e) => e.name === "h1"), label).toHaveLength(1);
+    expect(res.headers.get("Content-Security-Policy"), label).toMatch(/^default-src 'none'/);
   }
   if (req.method !== "GET" && req.method !== "HEAD") {
     expect(res.status, label).toBe(req.method === "OPTIONS" ? 204 : 405);

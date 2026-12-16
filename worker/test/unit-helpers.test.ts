@@ -400,6 +400,7 @@ describe("archive index", () => {
       dates: ["2026-08-30", "2026-08-29", "2026-08-28"],
       count: 3,
       total: 3,
+      oldest: "2026-08-28",
     });
   });
 
@@ -409,6 +410,18 @@ describe("archive index", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ dates: [], count: 0, total: 0 });
+  });
+
+  it("names the oldest day on every page, so a picker can be bounded in one request", async () => {
+    const { env } = envWithList(metadataKeys(THREE_DAYS));
+    const first = await worker.fetch(new Request("https://x/api/archive?limit=1"), env);
+    const last = await worker.fetch(new Request("https://x/api/archive?limit=1&before=2026-08-29"), env);
+    const empty = await worker.fetch(new Request("https://x/api/archive?before=2026-08-01"), env);
+
+    expect(await first.json()).toMatchObject({ dates: ["2026-08-30"], oldest: "2026-08-28" });
+    expect(await last.json()).toMatchObject({ dates: ["2026-08-28"], oldest: "2026-08-28" });
+    // A page with no dates on it still says where the archive starts.
+    expect(await empty.json()).toMatchObject({ dates: [], oldest: "2026-08-28" });
   });
 
   it("ignores detached signatures so signed days are not counted twice", async () => {
@@ -427,6 +440,7 @@ describe("archive index", () => {
       dates: ["2026-08-30", "2026-08-29"],
       count: 2,
       total: 3,
+      oldest: "2026-08-28",
       next: "/api/archive?limit=2&before=2026-08-29",
     });
   });
@@ -436,7 +450,7 @@ describe("archive index", () => {
     const res = await worker.fetch(new Request("https://x/api/archive?before=2026-08-29"), env);
     const body = (await res.json()) as Record<string, unknown>;
 
-    expect(body).toEqual({ dates: ["2026-08-28"], count: 1, total: 3 });
+    expect(body).toEqual({ dates: ["2026-08-28"], count: 1, total: 3, oldest: "2026-08-28" });
     expect(body).not.toHaveProperty("next");
   });
 
@@ -445,7 +459,7 @@ describe("archive index", () => {
     const { env, calls } = envWithList(metadataKeys(dates), 2);
     const res = await worker.fetch(new Request("https://x/api/archive"), env);
 
-    expect(await res.json()).toMatchObject({ total: 5, dates: [...dates].reverse() });
+    expect(await res.json()).toMatchObject({ total: 5, dates: [...dates].reverse(), oldest: dates[0] });
     expect(calls.length).toBe(3);
   });
 
