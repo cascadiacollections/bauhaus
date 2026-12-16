@@ -7,6 +7,7 @@ import worker, {
   isProgressive,
   isStrip,
 } from "../src/index";
+import { listDaysOf } from "./archive-list";
 
 describe("worker helper utilities", () => {
   it("detects mobile user agents", () => {
@@ -298,6 +299,7 @@ describe("metadata signature route", () => {
         get: async (key: string) => objects[key] ?? null,
         head: async (key: string) =>
           objects[key] ? ({ httpEtag: '"sig-etag"' } as unknown as R2Object) : null,
+        list: listDaysOf(() => Object.keys(objects)),
       } as unknown as R2Bucket,
       WEB_VITALS: { writeDataPoint() {} } as unknown as AnalyticsEngineDataset,
       WEB_ERRORS: { writeDataPoint() {} } as unknown as AnalyticsEngineDataset,
@@ -331,7 +333,8 @@ describe("metadata signature route", () => {
   });
 
   it("404s with CORS when a date has no signature", async () => {
-    const res = await worker.fetch(new Request("https://x/api/2026-01-02.json.sig"), envWith({}));
+    const env = envWith({ "metadata/2026/01/02.json": {} });
+    const res = await worker.fetch(new Request("https://x/api/2026-01-02.json.sig"), env);
     expect(res.status).toBe(404);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(await res.json()).toEqual({ error: "No signature for 2026-01-02" });

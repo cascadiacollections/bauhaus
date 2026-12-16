@@ -274,6 +274,25 @@ export function renderDayPage(date: string, meta: FeedMetadata, position: Archiv
 }
 
 /**
+ * The page when storage fails (503): GitHub is down, or the Worker could not
+ * reach it. It used to be the API's JSON error, so a reader who came back
+ * online to a failing upstream saw `{"error": ...}` as the page. `retry` is
+ * the same day's address, built from a validated date, never the raw query.
+ */
+export function renderUnavailablePage(retry: string): string {
+  const heading = "The artwork can't be loaded right now";
+  return shell({
+    title: `${heading} · Bauhaus`,
+    description: heading,
+    position: null,
+    pickerValue: null,
+    main: `<h1>${escapeHtml(heading)}</h1>` +
+      `<p>The collection's storage did not answer. This is usually brief.</p>` +
+      `<p><a href="${escapeHtml(retry)}">Try again</a></p>`,
+  });
+}
+
+/**
  * A day that cannot be shown: never published (404), not a date (400), or an
  * archive with nothing in it yet (404, no picker). Links to the nearest
  * published days, so a gap in the archive is not a dead end.

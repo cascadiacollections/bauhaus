@@ -282,13 +282,15 @@ describe("renderMissingPage", () => {
 });
 
 describe("GET /", () => {
-  it("shows the newest day, cached like /api/today, with a strict CSP", async () => {
+  it("shows the newest day, revalidated on every use, with a strict CSP", async () => {
     const upstream = await serveArchive();
     const res = await get("/");
 
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
-    expect(res.headers.get("Cache-Control")).toBe("public, max-age=300, s-maxage=3600, stale-while-revalidate=604800");
+    // Not /api/today's week of stale-while-revalidate: a page reopened after
+    // the tab slept showed days-old art (and a picker short of today) once.
+    expect(res.headers.get("Cache-Control")).toBe("public, no-cache");
     expect(res.headers.get("Content-Security-Policy")).toBe(await pageCsp());
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("ETag")).toMatch(/^"page-[0-9a-f]{32}"$/);
@@ -392,6 +394,42 @@ describe("GET /", () => {
     const res = await get("/");
     expect(res.status).toBe(404);
     expect(textOf(one(parsePage(await res.text()), "h1"))).toBe("No artwork yet");
+  });
+
+  it.each([
+    ["a GitHub error", () => new Response("busy", { status: 502 })],
+    ["a network failure", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("answers %s with an HTML page, not the API's JSON, and stores nothing", async (_, upstream) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(upstream));
+    for (const target of ["/", `/?date=${PREV}`, "/?date=%3Cscript%3E"]) {
+      const res = await get(target);
+      expect(res.status, target).toBe(503);
+      expect(res.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(res.headers.get("Retry-After")).toBe("60");
+      expect(res.headers.get("Content-Security-Policy")).toBe(await pageCsp());
+      const html = await res.text();
+      const page = parsePage(html);
+      expect(textOf(one(page, "h1"))).toBe("The artwork can't be loaded right now");
+      // The retry link is the day asked for when it is a date, else the newest; never the raw query.
+      const retry = target === `/?date=${PREV}` ? dayHref(PREV) : "/";
+      expect(html).toContain(`<a href="${retry}">Try again</a>`);
+      expect(html).not.toMatch(/<script|%3C/i);
+    }
+    const head = await get("/", { method: "HEAD" });
+    expect(head.status).toBe(503);
+    expect(await head.text()).toBe("");
+  });
+
+  it("shows the day once storage answers again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 503 })));
+    expect((await get("/")).status).toBe(503);
+    await serveArchive();
+    const res = await get("/");
+    expect(res.status).toBe(200);
+    expect(textOf(one(parsePage(await res.text()), "h1"))).toBe("Austrian Soldiers");
   });
 
   it("still refuses other methods", async () => {

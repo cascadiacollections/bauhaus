@@ -721,13 +721,17 @@ describe("routes over GitHub Releases", () => {
     expect(urls.some((u) => u.endsWith("/stylized.webp"))).toBe(false);
   });
 
-  it("answers HEAD from objects.json alone", async () => {
+  it("answers HEAD from the date index and objects.json alone", async () => {
     const { fetchMock } = await setup();
     const res = await worker.fetch(req(`/api/${D}.json`, { method: "HEAD" }), env());
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("application/json");
     expect(res.headers.get("ETag")).toMatch(/^"[0-9a-f]{64}"$/);
-    expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual([`${BASE}/art-${D}/objects.json`]);
+    // D is the latest day, so the probe's objects.json is the one the lookup reads.
+    expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual([
+      `${BASE}/art-${D}/objects.json`,
+      `${BASE}/art-${D}/dates.json`,
+    ]);
   });
 
   it("serves metadata, manifest and signature routes", async () => {
@@ -743,11 +747,12 @@ describe("routes over GitHub Releases", () => {
     expect(noSig.status).toBe(404);
   });
 
-  it("404s for an unpublished date", async () => {
-    await setup();
+  it("404s for an unpublished date without looking up its release", async () => {
+    const { fetchMock } = await setup();
     const res = await worker.fetch(req("/api/2020-01-01"), env());
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "No image for 2020-01-01" });
+    expect(await res.json()).toEqual({ error: "No artwork for 2020-01-01" });
+    expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("art-2020-01-01"))).toEqual([]);
   });
 
   it("serves the archive and feed from dates.json", async () => {

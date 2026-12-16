@@ -70,7 +70,7 @@ describe("dates that cannot have been published", () => {
   });
 
   it.each(["/api/2026-11-07", "/api/2024-02-29.json", "/api/1999-01-01", "/api/2026-11-09"])(
-    "%s, a real day up to tomorrow, is still looked up",
+    "%s, a real day up to tomorrow, is checked against the archive index",
     async (path) => {
       const upstream = serve(files);
       await worker.fetch(req(path), env());

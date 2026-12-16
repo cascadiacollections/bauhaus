@@ -371,6 +371,10 @@ def test_text_always_returns_encodable_text(value, default):
     assert text == text.strip() or text == default
     if not isinstance(value, str | int | float) or isinstance(value, bool):
         assert text == default
+    if isinstance(value, str) and text != default:
+        # Plain display text: one space between words and no controls.
+        assert "  " not in text and not any(c.isspace() and c != " " for c in text)
+        assert not any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in text)
 
 
 @given(value=st.one_of(url_text, json_values))

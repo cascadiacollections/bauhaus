@@ -1,5 +1,6 @@
 """Fetch artwork from Unsplash and museum APIs (Met Museum, Art Institute of Chicago)."""
 
+import html
 import os
 import random
 import re
@@ -139,6 +140,23 @@ UNKNOWN_DATE = ""
 # anything else is refused rather than escaped.
 _AIC_IMAGE_ID = re.compile(r"^[A-Za-z0-9-]+$")
 _UNPAIRED_SURROGATE = re.compile(r"[\ud800-\udfff]")
+# Collection APIs are HTML-backed: a field can carry an entity ("&amp;",
+# "&#8217;") or inline markup ("<i>Title</i>"). Published, those reach the
+# JSON as literal text, and every client (and the feed's escaping) shows
+# "&amp;" to the reader. Only complete entities are decoded (html.unescape
+# alone also turns "&copy 1890" into "(c) 1890"), and only inline formatting
+# tags are dropped, so a title such as "<Untitled>" survives.
+_ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+_INLINE_TAG = re.compile(
+    r"</?(a|b|br|cite|em|font|i|p|small|span|strong|sub|sup|u)(?:\s[^<>]*)?/?>", re.IGNORECASE,
+)
+# A line or paragraph break separates words; the inline tags do not.
+_BREAK_TAGS = {"br", "p"}
+# Control characters other than whitespace; NUL and ESC have no place in a credit.
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1b\x7f-\x9f]")
+# Any run of whitespace, including the ideographic space (U+3000) and the
+# newlines AIC puts in display fields, becomes one space.
+_SPACES = re.compile(r"\s+")
 
 
 class UnusableRecord(ValueError):
@@ -160,7 +178,12 @@ def _text(value: object, default: str) -> str:
         # json.loads turns an escape such as "\ud83d" into half of a surrogate
         # pair: a str that no UTF-8 stream accepts, so printing the title of
         # the day's artwork raised UnicodeEncodeError after a successful fetch.
-        return _UNPAIRED_SURROGATE.sub("\ufffd", value).strip() or default
+        text = _UNPAIRED_SURROGATE.sub("\ufffd", value)
+        text = _ENTITY.sub(lambda m: html.unescape(m.group()), text)
+        text = _INLINE_TAG.sub(lambda m: " " if m.group(1).lower() in _BREAK_TAGS else "", text)
+        # Decoding can yield a surrogate (&#xD800;) or a control (&#27;) again.
+        text = _CONTROL.sub("", _UNPAIRED_SURROGATE.sub("\ufffd", text))
+        return _SPACES.sub(" ", text).strip() or default
     if isinstance(value, int | float) and not isinstance(value, bool):
         return str(value)
     return default
@@ -568,7 +591,8 @@ def fetch_unsplash(landscapes_only: bool = True, quality_gate: bool = True) -> A
                 # Only the first letter: str.capitalize() also lowercased the
                 # rest, turning "Mount Rainier" into "Mount rainier".
                 title=title[:1].upper() + title[1:],
-                artist=_text(user.get("name"), "Unknown"),
+                # The museums' wording, so clients see one "unknown" credit.
+                artist=_text(user.get("name"), UNKNOWN_ARTIST),
                 date="",
                 source="unsplash",
                 source_url=source_url,

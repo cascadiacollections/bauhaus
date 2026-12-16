@@ -48,7 +48,15 @@ import {
 } from "./feed";
 import { recordHistory, type HistoryEnv } from "./history";
 import { stripJpegMetadata } from "./jpeg";
-import { archivePosition, pageCsp, pageEtag, renderDayPage, renderMissingPage } from "./page";
+import {
+  archivePosition,
+  dayHref,
+  pageCsp,
+  pageEtag,
+  renderDayPage,
+  renderMissingPage,
+  renderUnavailablePage,
+} from "./page";
 import { isCalendarDate, objectBytes, storageFor, type StorageEnv } from "./storage";
 
 interface Env extends StorageEnv {
@@ -665,6 +673,17 @@ async function listPublishedDates(
 }
 
 /**
+ * False when the archive index is complete and does not list `date`.
+ *
+ * A truncated listing (ARCHIVE_MAX_LIST_CALLS) cannot rule a day out, so the
+ * lookup goes ahead as it did before the index was consulted.
+ */
+async function isArchived(bucket: R2Bucket, date: string): Promise<boolean> {
+  const { dates, complete } = await listPublishedDates(bucket);
+  return !complete || dates.includes(date);
+}
+
+/**
  * Builds one page of the archive index from the full date list.
  *
  * Paging is by date rather than an opaque cursor: dates are immutable and
@@ -857,12 +876,23 @@ async function serveFeed(request: Request, bucket: R2Bucket, url: URL, isHead: b
 // ---------------------------------------------------------------------------
 
 /**
+ * Cache-Control for a day page: stored, but revalidated on every use.
+ *
+ * It was TODAY_CACHE, whose week of stale-while-revalidate let a browser show
+ * `/` from days ago (the art, and a picker that stopped short of today) when a
+ * tab came back from sleep or the page was reopened, and refresh it only for
+ * the next visit. The images stay immutable; a page revalidation is a 304
+ * computed from the cached date index alone, so checking every time is cheap.
+ */
+const PAGE_CACHE = "public, no-cache";
+
+/**
  * GET|HEAD / — one day as a page: the newest by default, or `?date=`.
  *
  * A date must be in the archive before its metadata is read, so a bad or
  * unpublished date costs only the cached date index, never a GitHub request.
  * The page links to the days either side and its picker is bounded to the
- * archive, so it is not immutable: it uses TODAY_CACHE, with an ETag from the
+ * archive, so it is not immutable: it is PAGE_CACHE, with an ETag from the
  * date index alone (see pageEtag) so a revalidation reads no metadata.
  */
 async function servePage(request: Request, bucket: R2Bucket, url: URL, isHead: boolean): Promise<Response> {
@@ -894,7 +924,7 @@ async function servePage(request: Request, bucket: R2Bucket, url: URL, isHead: b
 
   const origin = canonicalOrigin(url);
   const etag = await pageEtag(date, position, origin);
-  const cached = { "Cache-Control": TODAY_CACHE, ETag: etag };
+  const cached = { "Cache-Control": PAGE_CACHE, ETag: etag };
   const ifNoneMatch = request.headers.get("If-None-Match");
   if (ifNoneMatch !== null && etagMatches(ifNoneMatch, etag)) {
     return new Response(null, { status: 304, headers: { ...cached, ...corsHeaders() } });
@@ -906,6 +936,28 @@ async function servePage(request: Request, bucket: R2Bucket, url: URL, isHead: b
   const meta = await loadFeedEntries(bucket, [date]);
   if (meta.length === 0) return html(404, renderMissingPage(date, position, "missing"));
   return html(200, renderDayPage(date, meta[0].meta, position, origin), cached);
+}
+
+/**
+ * The day viewer's answer to a storage fault: an HTML page, like its 400 and
+ * 404, not the API's JSON. Never stored, so a reload once GitHub answers
+ * again shows the day; Retry-After says when that is worth trying.
+ */
+async function pageUnavailable(err: unknown, url: URL, isHead: boolean): Promise<Response> {
+  console.error("Unhandled error", err);
+  const date = url.searchParams.get("date");
+  const retry = date && isCalendarDate(date) ? dayHref(date) : "/";
+  return new Response(isHead ? null : renderUnavailablePage(retry), {
+    status: 503,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": await pageCsp(),
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "no-store",
+      "Retry-After": "60",
+      ...corsHeaders(),
+    },
+  });
 }
 
 /** Builds the shared response headers for image endpoints. */
@@ -1237,7 +1289,7 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
 
     // GET|HEAD / → the day viewer
     if (path === "/") {
-      return servePage(request, bucket, url, isHead);
+      return servePage(request, bucket, url, isHead).catch((err: unknown) => pageUnavailable(err, url, isHead));
     }
 
     if (hasInvalidFormat(url)) {
@@ -1271,6 +1323,15 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     // A date that cannot have been published is a 404 before any lookup.
     const routeDate = path.match(/^\/api\/(\d{4}-\d{2}-\d{2})(?:$|[./])/)?.[1];
     if (routeDate !== undefined && !isPublishableDate(routeDate, Date.now())) {
+      return notFound(`No artwork for ${routeDate}`);
+    }
+    // So is a real day that is not in the archive. Every day since year 0000
+    // passes the check above, and each one cost a request for its release's
+    // objects.json, cached for only MISSING_TTL: enough distinct paths to
+    // spend the Worker's GitHub allowance. The index is the cached dates.json
+    // every other route reads, and it is what /api/archive lists, so the
+    // archive and the date routes now agree on which days exist.
+    if (routeDate !== undefined && !(await isArchived(bucket, routeDate))) {
       return notFound(`No artwork for ${routeDate}`);
     }
 
