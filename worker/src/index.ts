@@ -47,7 +47,7 @@ import {
 } from "./feed";
 import { recordHistory, type HistoryEnv } from "./history";
 import { stripJpegMetadata } from "./jpeg";
-import { objectBytes, storageFor, type StorageEnv } from "./storage";
+import { isCalendarDate, objectBytes, storageFor, type StorageEnv } from "./storage";
 
 interface Env extends StorageEnv {
   WEB_VITALS: AnalyticsEngineDataset;
@@ -154,11 +154,44 @@ export function isStrip(url: URL): boolean {
   return url.searchParams.get("strip") === "true";
 }
 
+/** Methods the read routes answer, for CORS and for a 405's Allow header. */
+const READ_METHODS = "GET, HEAD, OPTIONS";
+
 function corsHeaders(): HeadersInit {
   return {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+    "Access-Control-Allow-Methods": READ_METHODS,
+    // ETag and X-Variant are not CORS-safelisted, so without this a script on
+    // another origin could not read the validator it needs to revalidate.
+    "Access-Control-Expose-Headers": "ETag, X-Variant",
   };
+}
+
+/**
+ * Preflight answer for the read routes. If-None-Match and If-Modified-Since
+ * are not CORS-safelisted request headers, so a cross-origin script that
+ * revalidated was refused at the preflight.
+ */
+function preflightHeaders(): HeadersInit {
+  return {
+    ...corsHeaders(),
+    "Access-Control-Allow-Headers": "If-None-Match, If-Modified-Since",
+    "Access-Control-Max-Age": "86400",
+  };
+}
+
+/**
+ * True for a date that could have been published: a real calendar day, no
+ * later than tomorrow in UTC (today's publish, with a day of clock slack).
+ *
+ * Every other date is a 404 without asking GitHub. `/api/2026-02-30` and
+ * `/api/9999-12-31` each cost an upstream request before, and there are
+ * millions of such paths, enough to spend the Worker's GitHub allowance.
+ */
+export function isPublishableDate(date: string, nowMs: number): boolean {
+  if (!isCalendarDate(date)) return false;
+  const tomorrow = new Date(nowMs + 86_400_000).toISOString().slice(0, 10);
+  return date <= tomorrow;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,9 +258,11 @@ async function handleTelemetry(
     });
   }
 
-  // Read and size-check the body
-  const body = await request.text();
-  if (body.length > TELEMETRY_BODY_LIMIT) {
+  // Read and size-check the body. Content-Length is optional (a chunked
+  // body has none), so the read itself stops at the limit: request.text()
+  // took the whole body into memory first, and counted UTF-16 units, not bytes.
+  const body = await readCapped(request, TELEMETRY_BODY_LIMIT);
+  if (body === null) {
     return new Response("Payload Too Large", {
       status: 413,
       headers: telemetryCorsHeaders(origin),
@@ -304,6 +339,31 @@ async function handleTelemetry(
     status: 204,
     headers: telemetryCorsHeaders(origin),
   });
+}
+
+/** The body as UTF-8 text, or null once it passes `limit` bytes (the rest is never read). */
+async function readCapped(request: Request, limit: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 /**
@@ -561,8 +621,10 @@ export function parseArchiveQuery(url: URL): ArchiveQuery | { error: string } {
     }
   }
 
+  // A real day only: "2026-13-45" compared as a string and quietly returned
+  // a page for a date that does not exist.
   const before = url.searchParams.get("before");
-  if (before !== null && !/^\d{4}-\d{2}-\d{2}$/.test(before)) {
+  if (before !== null && !isCalendarDate(before)) {
     return { error: "before must be a date in YYYY-MM-DD form" };
   }
 
@@ -796,7 +858,7 @@ function buildImageHeaders(
       : "baseline";
   const headers: Record<string, string> = {
     "Content-Type": contentType,
-    "Cache-Control": today ? TODAY_CACHE : (httpMetadata?.cacheControl ?? IMMUTABLE_CACHE),
+    "Cache-Control": objectCacheControl(httpMetadata, today),
     "Vary": "Accept",
     "X-Variant": variant,
     "Accept-CH": "DPR, Width, Viewport-Width",
@@ -814,27 +876,32 @@ function imageResponse(obj: R2ObjectBody, contentType: string, today = false): R
 function jsonResponse(obj: R2ObjectBody, today = false): Response {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    "Cache-Control": today ? TODAY_CACHE : (obj.httpMetadata?.cacheControl ?? IMMUTABLE_CACHE),
+    "Cache-Control": objectCacheControl(obj.httpMetadata, today),
     ...corsHeaders(),
   };
   if (obj.httpEtag) headers["ETag"] = obj.httpEtag;
   return new Response(obj.body, { headers });
 }
 
-function notModified(etag: string, today = false): Response {
+function notModified(etag: string, cacheControl: string, negotiated: boolean): Response {
   // A 304 that omits Cache-Control and Vary invites caches to fall back to
   // their own heuristics for how long the stored copy stays fresh, and to
-  // ignore that these resources are content-negotiated on Accept. Both must
-  // match what the corresponding 200 would have said.
-  return new Response(null, {
-    status: 304,
-    headers: {
-      "ETag": etag,
-      "Cache-Control": today ? TODAY_CACHE : IMMUTABLE_CACHE,
-      "Vary": "Accept",
-      ...corsHeaders(),
-    },
-  });
+  // ignore that images are content-negotiated on Accept. Both must match what
+  // the corresponding 200 said: a cache copies a 304's headers onto its
+  // stored response, so a Vary the 200 lacked split the JSON routes' cache
+  // entries by Accept.
+  const headers: Record<string, string> = {
+    "ETag": etag,
+    "Cache-Control": cacheControl,
+    ...corsHeaders(),
+  };
+  if (negotiated) headers["Vary"] = "Accept";
+  return new Response(null, { status: 304, headers });
+}
+
+/** Cache-Control of a 200 for a stored object: TODAY_CACHE on /api/today*, else what the object carries. */
+function objectCacheControl(httpMetadata: R2HTTPMetadata | undefined, today: boolean): string {
+  return today ? TODAY_CACHE : (httpMetadata?.cacheControl ?? IMMUTABLE_CACHE);
 }
 
 /** JSON error with CORS — the single shape every non-telemetry failure uses. */
@@ -873,7 +940,7 @@ async function serveImage(
     const headResult = await headImageObject(bucket, basePath, variant);
     if (!headResult) return notFound(notFoundMsg);
     if (ifNoneMatch && etagMatches(ifNoneMatch, headResult.head.httpEtag)) {
-      return notModified(headResult.head.httpEtag, today);
+      return notModified(headResult.head.httpEtag, objectCacheControl(headResult.head.httpMetadata, today), true);
     }
     if (isHead) {
       const headers = buildImageHeaders(
@@ -914,12 +981,12 @@ async function serveJson(
     const head = await bucket.head(key);
     if (!head) return notFound(notFoundMsg);
     if (ifNoneMatch && etagMatches(ifNoneMatch, head.httpEtag)) {
-      return notModified(head.httpEtag, today);
+      return notModified(head.httpEtag, objectCacheControl(head.httpMetadata, today), false);
     }
     if (isHead) {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
-        "Cache-Control": today ? TODAY_CACHE : (head.httpMetadata?.cacheControl ?? IMMUTABLE_CACHE),
+        "Cache-Control": objectCacheControl(head.httpMetadata, today),
         ...corsHeaders(),
       };
       if (head.httpEtag) headers["ETag"] = head.httpEtag;
@@ -963,7 +1030,7 @@ async function serveBinary(
     const head = await bucket.head(key);
     if (!head) return notFound(notFoundMsg);
     if (ifNoneMatch && etagMatches(ifNoneMatch, head.httpEtag)) {
-      return notModified(head.httpEtag);
+      return notModified(head.httpEtag, IMMUTABLE_CACHE, false);
     }
     if (isHead) return new Response(null, { status: 200, headers: headers(head.httpEtag) });
   }
@@ -1073,13 +1140,16 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     }
 
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders() });
+      return new Response(null, { status: 204, headers: preflightHeaders() });
     }
 
     const isHead = request.method === "HEAD";
 
     if (request.method !== "GET" && !isHead) {
-      return errorResponse(405, "Method not allowed");
+      // RFC 9110 §15.5.6: a 405 must say which methods are allowed.
+      const res = errorResponse(405, "Method not allowed");
+      res.headers.set("Allow", READ_METHODS);
+      return res;
     }
 
     // Construction throws on a bad ASSETS_REPO; that lands in fetch()'s catch
@@ -1126,6 +1196,12 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     if (path === "/api/today.manifest.json") {
       const today = await getToday(bucket);
       return serveJson(request, bucket, `manifests/${datePath(today)}.json`, true, "No manifest for today", isHead);
+    }
+
+    // A date that cannot have been published is a 404 before any lookup.
+    const routeDate = path.match(/^\/api\/(\d{4}-\d{2}-\d{2})(?:$|[./])/)?.[1];
+    if (routeDate !== undefined && !isPublishableDate(routeDate, Date.now())) {
+      return notFound(`No artwork for ${routeDate}`);
     }
 
     // GET|HEAD /api/:date.manifest.json → responsive manifest for date

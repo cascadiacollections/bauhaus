@@ -207,6 +207,19 @@ def _http_url(value: object, what: str) -> str:
     return url
 
 
+def _optional_http_url(value: object) -> str:
+    """An optional link as published: an http(s) URL, or empty.
+
+    Credits are opened as links by every client, so a ``javascript:`` or
+    ``file:`` value is dropped here rather than published for each reader to
+    filter.
+    """
+    try:
+        return _http_url(value, "link")
+    except UnusableRecord:
+        return ""
+
+
 def _image_bytes(content: object, what: str) -> bytes:
     """Require a decodable image, whether or not the quality gate runs."""
     if not isinstance(content, bytes | bytearray) or not content:
@@ -245,14 +258,41 @@ _session = requests.Session()
 _session.headers.update({"User-Agent": USER_AGENT})
 
 
+# Largest image download accepted. Museum masters run to tens of megabytes;
+# without a cap a source that sent an endless or enormous body was read into
+# memory whole before anything looked at it.
+MAX_IMAGE_BYTES = 100 * 1024 * 1024
+
+
 def _get(
     url: str,
     timeout: int = 30,
     headers: dict | None = None,
     params: dict | None = None,
+    max_bytes: int | None = None,
 ) -> requests.Response:
-    resp = _session.get(url, timeout=timeout, headers=headers, params=params)
-    resp.raise_for_status()
+    """GET ``url``; with ``max_bytes``, a longer body is an UnusableRecord, read no further."""
+    if max_bytes is None:
+        resp = _session.get(url, timeout=timeout, headers=headers, params=params)
+        resp.raise_for_status()
+        return resp
+
+    resp = _session.get(url, timeout=timeout, headers=headers, params=params, stream=True)
+    try:
+        resp.raise_for_status()
+        declared = resp.headers.get("Content-Length", "")
+        if declared.isdigit() and int(declared) > max_bytes:
+            raise UnusableRecord(f"{url} is {declared} bytes, over the {max_bytes}-byte limit")
+        body = bytearray()
+        for chunk in resp.iter_content(chunk_size=1 << 16):
+            body += chunk
+            if len(body) > max_bytes:
+                raise UnusableRecord(f"{url} is over the {max_bytes}-byte limit")
+        # What requests itself does once a streamed body has been read, so
+        # .content works as it does without stream=True.
+        resp._content = bytes(body)
+    finally:
+        resp.close()
     return resp
 
 
@@ -345,7 +385,7 @@ def fetch_met(landscapes_only: bool = True, quality_gate: bool = True) -> Artwor
                 print(f"Skipping figurative: {title}", file=sys.stderr)
                 continue
 
-            img_resp = _get(img_url, timeout=60)
+            img_resp = _get(img_url, timeout=60, max_bytes=MAX_IMAGE_BYTES)
             image_bytes = _image_bytes(img_resp.content, f"Met object {obj_id} image")
 
             if quality_gate:
@@ -435,7 +475,7 @@ def fetch_artic(landscapes_only: bool = True, quality_gate: bool = True) -> Artw
             # Larger sizes 307-redirect to 843 for some clients and 403 outright
             # for others (GitHub-hosted runners), so request 843 directly.
             iiif_url = f"https://www.artic.edu/iiif/2/{image_id}/full/843,/0/default.jpg"
-            img_resp = _get(iiif_url, timeout=60, headers=AIC_HEADERS)
+            img_resp = _get(iiif_url, timeout=60, headers=AIC_HEADERS, max_bytes=MAX_IMAGE_BYTES)
             image_bytes = _image_bytes(img_resp.content, f"AIC artwork {item_id} image")
 
             if quality_gate:
@@ -502,8 +542,9 @@ def fetch_unsplash(landscapes_only: bool = True, quality_gate: bool = True) -> A
                 _object(data.get("links"), "Unsplash links").get("html"), "Unsplash links.html",
             )
 
-            # Download UHD image
-            img_resp = _get(raw_url + "&w=3840&q=85", timeout=60)
+            # Download UHD image. As params, not "&w=..." appended to the string:
+            # a raw URL without a query string became a different path.
+            img_resp = _get(raw_url, timeout=60, params={"w": 3840, "q": 85}, max_bytes=MAX_IMAGE_BYTES)
             image_bytes = _image_bytes(img_resp.content, "Unsplash image")
 
             if quality_gate:
@@ -534,7 +575,7 @@ def fetch_unsplash(landscapes_only: bool = True, quality_gate: bool = True) -> A
                 image_bytes=image_bytes,
                 content_type=_text(img_resp.headers.get("Content-Type"), "image/jpeg"),
                 photographer=_text(user.get("name"), ""),
-                photographer_url=_text(links.get("html"), ""),
+                photographer_url=_optional_http_url(links.get("html")),
             )
         except UnusableRecord as e:
             # As for the museums: a record that cannot be published spends a

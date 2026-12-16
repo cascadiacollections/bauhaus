@@ -525,7 +525,7 @@ describe("fuzz: request parsing helpers", () => {
     );
   });
 
-  it("parseArchiveQuery accepts only a limit of 1-1000 and a YYYY-MM-DD before", () => {
+  it("parseArchiveQuery accepts only a limit of 1-1000 and a before that is a real YYYY-MM-DD day", () => {
     fc.assert(
       fc.property(fc.option(queryValue, { nil: undefined }), fc.option(queryValue, { nil: undefined }), (limit, before) => {
         const url = new URL("https://bauhaus.example/api/archive");
@@ -534,7 +534,17 @@ describe("fuzz: request parsing helpers", () => {
         const parsed = parseArchiveQuery(url);
 
         const limitOk = limit === undefined || (/^[0-9]+$/.test(limit) && BigInt(limit) >= 1n && BigInt(limit) <= 1000n);
-        const beforeOk = before === undefined || /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(before);
+        // Checked independently of the Worker's isCalendarDate: the day must
+        // survive a round trip through Date.UTC unchanged.
+        const beforeOk =
+          before === undefined ||
+          (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(before) &&
+            (() => {
+              const [y, m, d] = before.split("-").map(Number);
+              const day = new Date(0);
+              day.setUTCFullYear(y, m - 1, d);
+              return day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d;
+            })());
         if (!limitOk || !beforeOk) {
           expect(parsed).toEqual({ error: expect.any(String) });
           return;

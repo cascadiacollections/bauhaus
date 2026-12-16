@@ -69,7 +69,7 @@ class FakeApi:
         options = self.image_bodies if route == "image" else self.bodies[route]
         return options[index % len(options)]
 
-    def __call__(self, url, timeout=30, headers=None, params=None):
+    def __call__(self, url, timeout=30, headers=None, params=None, max_bytes=None):
         assert isinstance(url, str), f"_get was given {url!r}, not a URL"
         try:
             prepared = requests.Request("GET", url, params=params).prepare()
