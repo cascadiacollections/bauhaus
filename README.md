@@ -87,6 +87,7 @@ Base URL: `https://bauhaus.cascadiacollections.workers.dev`
 
 | Endpoint | Returns |
 |----------|---------|
+| `GET /` | The day viewer: today's artwork as a web page, or any day with `?date=YYYY-MM-DD` (see [Day viewer](#day-viewer)) |
 | `GET /api/today` | Today's stylized image (content-negotiated: AVIF → WebP → JPEG) |
 | `GET /api/today.json` | Today's metadata (title, artist, source, license, variants) |
 | `GET /api/today.manifest.json` | Variant manifest (srcset / responsive helper) |
@@ -109,6 +110,7 @@ All `GET` endpoints also support `HEAD` — returns the same response headers (i
 |-----------------|----------------|
 | `/api/today*` | `public, max-age=300, s-maxage=3600, stale-while-revalidate=604800` — short browser TTL since "today" rolls over daily; the edge TTL stays below the 24h publish interval so a PoP cannot serve yesterday's artwork past the next run |
 | `/api/archive` | Same as `/api/today*` — the index gains an entry every morning, so it cannot be immutable |
+| `/` (day viewer) | Same as `/api/today*`, with an `ETag`; a `400`/`404` page is `no-store` |
 | `/api/feed.atom` | `public, max-age=3600` with a strong `ETag` and `Last-Modified`; an `If-None-Match` request gets its `304` from the `dates.json` index alone (`If-Modified-Since` also reads the newest day's metadata) |
 | `/api/YYYY-MM-DD*` | `public, max-age=31536000, s-maxage=31536000, immutable` — safe because publishing is write-once: the repo uses GitHub immutable releases, so a published date can never be rewritten (`--overwrite` fails with an explanation). Each day is assembled as a draft and published as the last step; the check runs before the fetch, before the draft, and again just before publishing |
 
@@ -127,9 +129,14 @@ curl -s https://bauhaus.cascadiacollections.workers.dev/api/archive?limit=3
   "dates": ["2026-08-30", "2026-08-29", "2026-08-28"],
   "count": 3,
   "total": 184,
+  "oldest": "2026-03-01",
   "next": "/api/archive?limit=3&before=2026-08-28"
 }
 ```
+
+`oldest` is the first published day, on every page, so a date picker can be
+bounded with one request instead of walking to the last page. It is absent
+only when nothing has been published.
 
 | Query parameter | Values | Description |
 |-----------------|--------|-------------|
@@ -142,6 +149,26 @@ constructed by hand. `next` is absent on the last page. An invalid `limit` or
 `before` is a `400` rather than a silently corrected page. A `truncated: true`
 field, which should not occur for decades, means the listing hit its internal
 round-trip cap and `total` counts only what was walked.
+
+### Day viewer
+
+`/` shows one day's artwork as a page: the image, its credit, the collection's
+name, the license in words ("Public domain (CC0 1.0)"), and the style it
+borrows. A date picker bounded to the archive and previous/next links move
+between days; each day has a permalink, `/?date=YYYY-MM-DD`. It is the web
+counterpart of the Android app's date picker, source names and license label.
+
+The page has no JavaScript: the picker is a plain GET form, so it works in any
+browser and with assistive technology that handles a native date input. Its
+only inline resource is the stylesheet, allowed by hash in a
+`Content-Security-Policy` that permits nothing else (`default-src 'none'`).
+
+A date is checked against the archive index before any metadata is read, so a
+day that was never published (`404`) or is not a date (`400`) costs no GitHub
+request and gets an HTML page with the picker and links to the nearest days.
+A published day's page is cached like `/api/today*`, because its links and the
+picker's range change as new days are published, with an `ETag` computed from
+the date index alone, so a revalidation reads no metadata.
 
 ### Git history
 

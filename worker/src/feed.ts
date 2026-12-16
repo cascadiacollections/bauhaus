@@ -83,12 +83,12 @@ export function escapeXml(value: string): string {
 }
 
 /** HTML text/attribute escaping; same set of characters, `&#39;` for older parsers. */
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return escapeXml(value).replace(/&apos;/g, "&#39;");
 }
 
 /** Only absolute http(s) links make it into the feed; anything else is dropped. */
-function safeUrl(value: unknown): string | null {
+export function safeUrl(value: unknown): string | null {
   if (typeof value !== "string" || !value) return null;
   try {
     const url = new URL(value);
@@ -98,7 +98,8 @@ function safeUrl(value: unknown): string | null {
   }
 }
 
-function clean(value: unknown): string {
+/** A metadata field as display text: strings and numbers only, whitespace collapsed. */
+export function clean(value: unknown): string {
   // Metadata is JSON written once and never rewritten, so a field of the
   // wrong type stays wrong for every feed that includes the day. A number is
   // still text (a date of 1889); null, booleans, arrays and objects are not.
@@ -164,6 +165,27 @@ function entrySummary(entry: FeedEntryInput): string {
   return `${text}.`;
 }
 
+/** The stylized image's pixel size from the metadata's variants, when it is recorded as integers. */
+export function stylizedSize(meta: FeedMetadata): { width: number; height: number } | null {
+  const stylized = Array.isArray(meta.variants)
+    ? meta.variants.find((v) => typeof v === "object" && v !== null && v.type === "stylized")
+    : undefined;
+  return stylized && Number.isInteger(stylized.width) && Number.isInteger(stylized.height)
+    ? { width: stylized.width!, height: stylized.height! }
+    : null;
+}
+
+/** Alt text for the stylized image: what it shows, who made it, and whose style it borrows. */
+export function artworkAlt(meta: FeedMetadata): string {
+  const title = clean(meta.title);
+  const artist = clean(meta.artist) || clean(meta.photographer);
+  const styleArtist = clean(meta.style_artist);
+  let alt = title || "Artwork";
+  if (artist) alt += ` by ${artist}`;
+  if (styleArtist) alt += `, restyled in the style of ${styleArtist}`;
+  return alt;
+}
+
 /** The entry's HTML body. Semantic elements only: readers strip classes, styles and scripts. */
 export function entryContent(entry: FeedEntryInput, origin: string): string {
   const m = entry.meta;
@@ -187,16 +209,9 @@ export function entryContent(entry: FeedEntryInput, origin: string): string {
   // cache by URL and ignore Vary, so one reader asking for AVIF could hand
   // AVIF to every client behind the same proxy.
   const imgSrc = `${origin}/api/${entry.date}?format=jpeg`;
-  const stylized = Array.isArray(m.variants)
-    ? m.variants.find((v) => typeof v === "object" && v !== null && v.type === "stylized")
-    : undefined;
-  const size =
-    stylized && Number.isInteger(stylized.width) && Number.isInteger(stylized.height)
-      ? ` width="${stylized.width}" height="${stylized.height}"`
-      : "";
-  let alt = title || "Artwork";
-  if (artist) alt += ` by ${artist}`;
-  if (styleArtist) alt += `, restyled in the style of ${styleArtist}`;
+  const dims = stylizedSize(m);
+  const size = dims ? ` width="${dims.width}" height="${dims.height}"` : "";
+  const alt = artworkAlt(m);
 
   const work = title ? `<cite>${escapeHtml(title)}</cite>` : "Untitled";
   let credit = work;
@@ -304,6 +319,6 @@ export async function feedEtag(dates: string[], origin: string): Promise<string>
 }
 
 /** SOURCE_NAMES' label for a source, ignoring inherited keys ("constructor"). */
-function sourceLabel(source: string): string | undefined {
+export function sourceLabel(source: string): string | undefined {
   return Object.hasOwn(SOURCE_NAMES, source) ? SOURCE_NAMES[source] : undefined;
 }

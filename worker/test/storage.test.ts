@@ -755,7 +755,7 @@ describe("routes over GitHub Releases", () => {
     const health = await worker.fetch(req("/api/health"), env());
     expect(await health.json()).toEqual({ status: "ok", date: D, stale_days: 0 });
     const archive = await worker.fetch(req("/api/archive"), env());
-    expect(await archive.json()).toEqual({ dates: [D, PREV], count: 2, total: 2 });
+    expect(await archive.json()).toEqual({ dates: [D, PREV], count: 2, total: 2, oldest: PREV });
     const feed = await worker.fetch(req("/api/feed.atom"), env());
     expect(feed.status).toBe(200);
     const xml = await feed.text();
@@ -767,7 +767,7 @@ describe("routes over GitHub Releases", () => {
     const { ctx, flush } = makeCtx();
 
     const archive = await worker.fetch(req("/api/archive"), env(), ctx);
-    expect(await archive.json()).toEqual({ dates: [D, PREV], count: 2, total: 2 });
+    expect(await archive.json()).toEqual({ dates: [D, PREV], count: 2, total: 2, oldest: PREV });
     expect(archive.headers.get("Cache-Control")).toBe(TODAY_CACHE);
     await flush();
     // One probe of today's release plus its dates.json. Not a walk of metadata/.
@@ -777,7 +777,7 @@ describe("routes over GitHub Releases", () => {
     ]);
 
     const archiveAgain = await worker.fetch(req("/api/archive"), env(), ctx);
-    expect(await archiveAgain.json()).toEqual({ dates: [D, PREV], count: 2, total: 2 });
+    expect(await archiveAgain.json()).toEqual({ dates: [D, PREV], count: 2, total: 2, oldest: PREV });
     expect(urls(fetchMock)).toEqual([
       `${BASE}/art-${D}/objects.json`,
       `${BASE}/art-${D}/dates.json`,
@@ -818,7 +818,7 @@ describe("routes over GitHub Releases", () => {
     const { ctx, flush } = makeCtx();
 
     const before = await worker.fetch(req("/api/archive"), env(), ctx);
-    expect(await before.json()).toEqual({ dates: [PREV], count: 1, total: 1 });
+    expect(await before.json()).toEqual({ dates: [PREV], count: 1, total: 1, oldest: PREV });
     const feedBefore = await worker.fetch(req("/api/feed.atom"), env(), ctx);
     const etagBefore = feedBefore.headers.get("ETag");
     expect(feedBefore.status).toBe(200);
@@ -834,7 +834,7 @@ describe("routes over GitHub Releases", () => {
 
     // The pre-publish miss is still cached, so a poll does not refetch the index.
     const hidden = await worker.fetch(req("/api/archive"), env(), ctx);
-    expect(await hidden.json()).toEqual({ dates: [PREV], count: 1, total: 1 });
+    expect(await hidden.json()).toEqual({ dates: [PREV], count: 1, total: 1, oldest: PREV });
     const hiddenFeed = await worker.fetch(
       req("/api/feed.atom", { headers: { "If-None-Match": etagBefore! } }),
       env(),
@@ -849,7 +849,7 @@ describe("routes over GitHub Releases", () => {
 
     const visible = await worker.fetch(req("/api/archive"), env(), ctx);
     const visibleBody = (await visible.json()) as Record<string, unknown>;
-    expect(visibleBody).toEqual({ dates: [D, PREV], count: 2, total: 2 });
+    expect(visibleBody).toEqual({ dates: [D, PREV], count: 2, total: 2, oldest: PREV });
     expect(visibleBody).not.toHaveProperty("truncated");
     expect(visible.headers.get("Cache-Control")).toBe(TODAY_CACHE);
     await flush();

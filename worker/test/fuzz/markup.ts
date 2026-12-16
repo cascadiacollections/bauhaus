@@ -149,7 +149,7 @@ export function parseXml(source: string): Element {
   return root;
 }
 
-const HTML_VOID = new Set(["img"]);
+const HTML_VOID = new Set(["img", "input", "meta", "link"]);
 
 /**
  * Parses an HTML fragment made only of `allowed` elements with double-quoted
@@ -183,4 +183,24 @@ export function parseHtmlFragment(source: string, allowed: ReadonlySet<string>):
   }
   if (open.length > 0) reader.fail(`<${open[open.length - 1].name}> is never closed`);
   return all;
+}
+
+/** Every element the day viewer (src/page.ts) writes inside <html>. */
+export const PAGE_ELEMENTS = new Set([
+  "head", "meta", "title", "link", "style", "body", "div", "header", "p", "a", "nav", "form", "label",
+  "input", "button", "span", "main", "h1", "cite", "time", "figure", "img", "figcaption", "dl", "dt",
+  "dd", "footer",
+]);
+
+/**
+ * Parses a whole day-viewer page: the doctype, then `<html lang="en">` holding
+ * only PAGE_ELEMENTS, with the same strictness as parseHtmlFragment. Returns
+ * the root's elements in document order.
+ */
+export function parsePage(source: string): Element[] {
+  const prefix = '<!doctype html>\n<html lang="en">\n';
+  const suffix = "\n</html>\n";
+  if (!source.startsWith(prefix)) throw new Error("page does not start with the doctype and <html lang>");
+  if (!source.endsWith(suffix)) throw new Error("page does not end with </html>");
+  return parseHtmlFragment(source.slice(prefix.length, -suffix.length), PAGE_ELEMENTS);
 }
