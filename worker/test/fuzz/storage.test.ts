@@ -247,6 +247,9 @@ describe("fuzz: objects.json values used as headers", () => {
       WEB_ERRORS: { writeDataPoint() {} } as unknown as AnalyticsEngineDataset,
       ALLOWED_ORIGINS: "",
     };
+    // The date routes check the archive first, and the latest-day probe that
+    // finds it counts back from the clock.
+    vi.useFakeTimers({ now: Date.parse(`${TODAY}T12:00:00Z`), toFake: ["Date"] });
     const fields = fc.record(
       { contentType: headerField, cacheControl: headerField, size: fc.jsonValue({ maxDepth: 1 }), uploaded: fc.jsonValue({ maxDepth: 1 }) },
       { requiredKeys: [] },
@@ -274,6 +277,6 @@ describe("fuzz: objects.json values used as headers", () => {
         expect(cc === IMMUTABLE || (kept !== undefined && cc === kept)).toBe(true);
       }),
       runs(0.5),
-    );
+    ).finally(() => vi.useRealTimers());
   });
 });

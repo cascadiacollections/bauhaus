@@ -16,6 +16,7 @@ import { GitHubReleasesBucket, objectBytes } from "../src/storage";
 import { fc, runs } from "./fuzz/config";
 import { publish, REPO } from "./fuzz/github";
 import { JPEG_SEEDS } from "./fuzz/jpeg-seeds";
+import { listDaysOf } from "./archive-list";
 
 const DATE = "2026-11-08";
 
@@ -44,6 +45,7 @@ const env = (objects: Record<string, () => R2ObjectBody>) => ({
   BUCKET: {
     get: vi.fn(async (key: string) => objects[key]?.() ?? null),
     head: vi.fn(async (key: string) => (objects[key] ? { key, httpEtag: '"base"', httpMetadata: {} } : null)),
+    list: listDaysOf(() => Object.keys(objects)),
   } as unknown as R2Bucket,
   WEB_VITALS: {} as AnalyticsEngineDataset,
   WEB_ERRORS: {} as AnalyticsEngineDataset,

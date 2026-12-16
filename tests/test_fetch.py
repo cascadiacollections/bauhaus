@@ -712,7 +712,8 @@ class TestUnsplashRecords:
 
     def test_null_photographer_name_is_not_published_as_null(self):
         art = self._fetch({"description": "Lake", "user": {"name": None, "links": None}})
-        assert art.artist == "Unknown"
+        # The museums' wording: clients saw "Unknown" for Unsplash, "Unknown artist" otherwise.
+        assert art.artist == fetch.UNKNOWN_ARTIST
         assert art.photographer == ""
         assert art.photographer_url == ""
 
@@ -745,7 +746,7 @@ class TestUnsplashRecords:
     def test_wrong_typed_optional_fields_are_normalised(self):
         art = self._fetch({"description": 0, "alt_description": {"en": "Lake"}, "user": 0})
         assert art.title == "0"
-        assert art.artist == "Unknown"
+        assert art.artist == fetch.UNKNOWN_ARTIST
         assert art.photographer_url == ""
         art = self._fetch({"description": ["Lake"], "user": {"name": 7, "links": "nope"}})
         assert art.title == "Untitled"
@@ -860,6 +861,44 @@ def test_unrequestable_image_url_is_a_skipped_record_not_a_network_failure():
 ])
 def test_http_url_keeps_accepting_ordinary_urls(url):
     assert fetch._http_url(url, "primaryImage") == url.strip()
+
+
+class TestCreditText:
+    """Credits are published as plain text: what a reader should see, once.
+
+    Each of these went into metadata.json as written, so the apps and the TV
+    showed "&amp;" and "<i>", and the 2026-12-10 date kept an ideographic space.
+    """
+
+    @pytest.mark.parametrize(("raw", "expected"), [
+        ("Rain &amp; Wind", "Rain & Wind"),
+        ("Hokusai&#8217;s Wave", "Hokusai’s Wave"),
+        ("Caf&#xE9; at Night", "Café at Night"),
+        ("<i>The Harvesters</i>", "The Harvesters"),
+        ("The <em>Kearsarge</em> at<br/>Boulogne", "The Kearsarge at Boulogne"),
+        ('<span class="x">Yui</span>', "Yui"),
+        ("&lt;i&gt;Yui&lt;/i&gt;", "Yui"),
+        ("first edition\u3000printed in 1679", "first edition printed in 1679"),
+        ("Claude Monet\nFrench, 1840\u20131926", "Claude Monet French, 1840\u20131926"),
+        ("Lake\u00a0\u00a0Placid", "Lake Placid"),
+        ("Lake\x00 \x1b[31mBlue", "Lake [31mBlue"),
+        ("&nbsp;", "Untitled"),
+        ("<i></i>", "Untitled"),
+    ])
+    def test_entities_markup_and_odd_whitespace_are_cleaned(self, raw, expected):
+        assert fetch._text(raw, "Untitled") == expected
+
+    @pytest.mark.parametrize("raw", [
+        "AT&T Building", "Fish &chips", "&copy 1890", "<Untitled>", "1 < 2 > 0", "Room #5; Hall &",
+    ])
+    def test_text_that_only_looks_like_markup_is_kept(self, raw):
+        assert fetch._text(raw, "Untitled") == raw
+
+    @pytest.mark.parametrize("raw", ["&#xD800;", "&#27;", "&#0;", "&#x110000;"])
+    def test_a_decoded_entity_cannot_bring_back_a_surrogate_or_control(self, raw):
+        text = fetch._text(f"Lake {raw}", "Untitled")
+        text.encode("utf-8")
+        assert not any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in text)
 
 
 class TestUnpairedSurrogates:

@@ -110,7 +110,7 @@ All `GET` endpoints also support `HEAD` — returns the same response headers (i
 |-----------------|----------------|
 | `/api/today*` | `public, max-age=300, s-maxage=3600, stale-while-revalidate=604800` — short browser TTL since "today" rolls over daily; the edge TTL stays below the 24h publish interval so a PoP cannot serve yesterday's artwork past the next run |
 | `/api/archive` | Same as `/api/today*` — the index gains an entry every morning, so it cannot be immutable |
-| `/` (day viewer) | Same as `/api/today*`, with an `ETag`; a `400`/`404` page is `no-store` |
+| `/` (day viewer) | `public, no-cache` with an `ETag`: stored, but revalidated on every view (a `304` from the date index alone), so a page reopened after days never shows old art. A `400`/`404`/`503` page is `no-store` |
 | `/api/feed.atom` | `public, max-age=3600` with a strong `ETag` and `Last-Modified`; an `If-None-Match` request gets its `304` from the `dates.json` index alone (`If-Modified-Since` also reads the newest day's metadata) |
 | `/api/YYYY-MM-DD*` | `public, max-age=31536000, s-maxage=31536000, immutable` — safe because publishing is write-once: the repo uses GitHub immutable releases, so a published date can never be rewritten (`--overwrite` fails with an explanation). Each day is assembled as a draft and published as the last step; the check runs before the fetch, before the draft, and again just before publishing |
 
@@ -137,6 +137,13 @@ curl -s https://bauhaus.cascadiacollections.workers.dev/api/archive?limit=3
 `oldest` is the first published day, on every page, so a date picker can be
 bounded with one request instead of walking to the last page. It is absent
 only when nothing has been published.
+
+Every date in the response (`dates`, `oldest`, and the `before` in `next`) is
+a real calendar day in strict `YYYY-MM-DD` form. The archive lists exactly the
+days the date routes serve: a day with no artwork (a failed run publishes
+nothing) is not listed, and every `/api/YYYY-MM-DD*` route answers a day the
+archive does not list with a `404` before any storage lookup. Each listed
+day's metadata carries that day as `published_date`.
 
 | Query parameter | Values | Description |
 |-----------------|--------|-------------|
@@ -166,9 +173,12 @@ only inline resource is the stylesheet, allowed by hash in a
 A date is checked against the archive index before any metadata is read, so a
 day that was never published (`404`) or is not a date (`400`) costs no GitHub
 request and gets an HTML page with the picker and links to the nearest days.
-A published day's page is cached like `/api/today*`, because its links and the
-picker's range change as new days are published, with an `ETag` computed from
-the date index alone, so a revalidation reads no metadata.
+A published day's page is `public, no-cache`: its links and the picker's range
+change as new days are published, so a browser checks it on every view. The
+`ETag` is computed from the date index alone, so that check reads no metadata
+and is usually a `304`. When storage cannot be reached the page is an HTML
+`503` (`no-store`, `Retry-After: 60`) with a link to try the same day again,
+not the API's JSON error.
 
 ### Git history
 

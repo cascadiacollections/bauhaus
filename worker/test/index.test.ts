@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import worker, { negotiateFormat } from "../src/index";
+import { listDaysOf } from "./archive-list";
 
 // ---------------------------------------------------------------------------
 // Helpers to build mock R2 objects
@@ -41,6 +42,7 @@ function fakeR2Head(key: string, etag: string): R2Object {
 function makeBucket(objects: Record<string, R2ObjectBody | undefined>): R2Bucket {
   return {
     get: vi.fn(async (key: string) => objects[key] ?? null),
+    list: listDaysOf(() => Object.keys(objects).filter((key) => objects[key] !== undefined)),
     head: vi.fn(async (key: string) => {
       const obj = objects[key];
       if (!obj) return null;
