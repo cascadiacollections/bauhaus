@@ -4,6 +4,7 @@ import json
 from io import BytesIO
 from typing import Any
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 import pytest
@@ -890,3 +891,127 @@ class TestUnpairedSurrogates:
     def test_url_with_an_unpaired_surrogate_is_unusable(self):
         with pytest.raises(fetch.UnusableRecord):
             fetch._http_url("https://unsplash.com/photos/\ud83d", "links.html")
+
+
+class _StreamedResponse:
+    """What the session returns for a stream=True GET: a body read in chunks."""
+
+    def __init__(self, chunks: list[bytes], content_length: str | None = None, status: int = 200):
+        self.chunks = chunks
+        self.headers = {} if content_length is None else {"Content-Length": content_length}
+        self.status_code = status
+        self.read = 0
+        self.closed = False
+        self._content = False
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code}")
+
+    def iter_content(self, chunk_size=1):
+        for chunk in self.chunks:
+            self.read += 1
+            yield chunk
+
+    def close(self):
+        self.closed = True
+
+    @property
+    def content(self):
+        return self._content
+
+
+class TestImageDownloadCap:
+    """A source that sent a huge or endless image body was read into memory whole."""
+
+    def test_a_body_under_the_cap_is_returned_whole(self):
+        resp = _StreamedResponse([b"ab", b"cd"], content_length="4")
+        with patch.object(fetch._session, "get", return_value=resp) as get:
+            assert fetch._get("https://images.example/7.jpg", max_bytes=4).content == b"abcd"
+        assert get.call_args.kwargs["stream"] is True
+        assert resp.closed
+
+    def test_a_declared_length_over_the_cap_is_refused_unread(self):
+        resp = _StreamedResponse([b"x" * 10], content_length="11")
+        with patch.object(fetch._session, "get", return_value=resp), \
+                pytest.raises(fetch.UnusableRecord, match="limit"):
+            fetch._get("https://images.example/7.jpg", max_bytes=10)
+        assert resp.read == 0
+        assert resp.closed
+
+    def test_an_undeclared_body_stops_at_the_cap(self):
+        resp = _StreamedResponse([b"x" * 4] * 1000)
+        with patch.object(fetch._session, "get", return_value=resp), \
+                pytest.raises(fetch.UnusableRecord, match="limit"):
+            fetch._get("https://images.example/7.jpg", max_bytes=10)
+        assert resp.read == 3
+        assert resp.closed
+
+    def test_an_http_error_still_raises_as_a_network_failure(self):
+        resp = _StreamedResponse([], status=503)
+        with patch.object(fetch._session, "get", return_value=resp), pytest.raises(requests.HTTPError):
+            fetch._get("https://images.example/7.jpg", max_bytes=10)
+        assert resp.closed
+
+    def test_every_fetcher_caps_its_image_download(self):
+        met = TestMalformedRecords._met({"title": "River", "primaryImage": "https://images.example/7.jpg"})
+        with patch("fetch._get", side_effect=met) as get:
+            fetch.fetch_met(quality_gate=False)
+        assert get.call_args.kwargs["max_bytes"] == fetch.MAX_IMAGE_BYTES
+        aic = TestMalformedRecords._aic({"id": 3, "title": "River", "image_id": "abc-123"})
+        with patch("fetch._get", side_effect=aic) as get:
+            fetch.fetch_artic(quality_gate=False)
+        assert get.call_args.kwargs["max_bytes"] == fetch.MAX_IMAGE_BYTES
+        unsplash = TestUnsplashRecords._unsplash({"description": "Lake"})
+        with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+                patch("fetch._get", side_effect=unsplash) as get:
+            fetch.fetch_unsplash(quality_gate=False)
+        assert get.call_args.kwargs["max_bytes"] == fetch.MAX_IMAGE_BYTES
+
+    def test_an_oversized_image_costs_a_candidate_not_a_network_attempt(self):
+        search = _resp({"total": 1, "objectIDs": [7]})
+        obj = _resp({"title": "River", "primaryImage": "https://images.example/7.jpg"})
+        responses = [search, search, obj, fetch.UnusableRecord("over the limit"),
+                     search, search, obj, _resp(content=_tiny_jpeg())]
+        with patch("fetch._get", side_effect=responses), patch("fetch.time.sleep") as sleep:
+            art = fetch.fetch_met(quality_gate=False)
+        assert art.title == "River"
+        assert sleep.call_count == 0
+
+
+@pytest.mark.parametrize("raw", [
+    "https://images.unsplash.example/photo-1",
+    "https://images.unsplash.example/photo-1?ixid=abc&ixlib=rb-4",
+])
+def test_unsplash_size_is_requested_as_query_parameters(raw):
+    """"&w=3840" was appended to the raw URL, so one without a query string
+    asked for the path "photo-1&w=3840&q=85" and 404ed."""
+    record = {"description": "Lake", "urls": {"raw": raw}, "links": {"html": "https://unsplash.com/photos/p"}}
+    with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+            patch("fetch._get", side_effect=[_resp(record), _resp(content=_tiny_jpeg())]) as get:
+        fetch.fetch_unsplash(quality_gate=False)
+    image_call = get.call_args
+    sent = requests.Request("GET", image_call.args[0], params=image_call.kwargs.get("params")).prepare().url
+    assert sent is not None
+    parts = urlsplit(sent)
+    assert parts.path == "/photo-1"
+    assert parse_qs(parts.query)["w"] == ["3840"]
+    assert parse_qs(parts.query)["q"] == ["85"]
+
+
+@pytest.mark.parametrize("link,expected", [
+    ("https://unsplash.com/@janedoe", "https://unsplash.com/@janedoe"),
+    ("javascript:alert(1)", ""),
+    ("file:///etc/passwd", ""),
+    ("//unsplash.com/@janedoe", ""),
+    ("https://", ""),
+    ("  https://unsplash.com/@a  ", "https://unsplash.com/@a"),
+])
+def test_unsplash_photographer_url_is_published_only_as_an_http_link(link, expected):
+    record = {"description": "Lake", "urls": {"raw": "https://images.unsplash.example/p?ixid=1"},
+              "links": {"html": "https://unsplash.com/photos/p"},
+              "user": {"name": "Jane Doe", "links": {"html": link}}}
+    with patch.dict("os.environ", {"UNSPLASH_ACCESS_KEY": "k"}), \
+            patch("fetch._get", side_effect=[_resp(record), _resp(content=_tiny_jpeg())]):
+        art = fetch.fetch_unsplash(quality_gate=False)
+    assert art.photographer_url == expected

@@ -83,8 +83,12 @@ def test_prepared_metadata_is_canonical_strict_json(metadata, days):
 
     assert json.dumps(metadata, sort_keys=True) == before, "the caller's dict was modified"
     assert prepared["published_date"] == today.isoformat()
-    assert prepared["date"] == metadata.get("date", today.isoformat())
-    assert prepared["generated_at"] == metadata.get("generated_at", "2026-06-09T04:00:00+00:00")
+    # Text fields come out as text: kept when they were strings, a number
+    # spelled out, anything else empty (test_publish_contract.py).
+    assert prepared["date"] == upload_mod._client_text(metadata.get("date", today.isoformat()))
+    assert prepared["generated_at"] == upload_mod._client_text(
+        metadata.get("generated_at", "2026-06-09T04:00:00+00:00")
+    )
     # Signing and upload each prepare; the second pass must change nothing.
     assert prepare_metadata_for_upload(prepared, today=today) == prepared
 

@@ -299,12 +299,96 @@ def _get_client(repo: str | None = None) -> GitHubReleases:
     return GitHubReleases(repo or _repo(), token)
 
 
+# Metadata fields clients decode as strings: bauhaus-android's ArtworkMetadata,
+# the Worker's Atom feed. One wrong-typed field made the app drop the whole day
+# (bauhaus-android#206), and a published day can never be rewritten.
+CLIENT_TEXT_FIELDS = (
+    "title", "artist", "date", "source", "source_url", "license", "license_url",
+    "photographer", "photographer_url", "style_title", "style_artist", "style_source",
+    "style_source_url", "generated_at", "published_date",
+)
+_VARIANT_TEXT_FIELDS = ("type", "format", "url")
+# Upper bounds of the app's types: Int for pixel sizes, Long for byte counts.
+_VARIANT_INT_FIELDS = {"width": 2**31 - 1, "height": 2**31 - 1, "size_bytes": 2**63 - 1}
+
+
+def _client_text(value: object) -> str:
+    """A text field as the clients read it: numbers stay text, other types become empty."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
+        return str(value)
+    return ""
+
+
+def _client_count(value: object, limit: int) -> int | None:
+    """A size as a non-negative integer the client's type can hold, or None to leave it out."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    if value != int(value) or not 0 <= value <= limit:
+        return None
+    return int(value)
+
+
+def _finite(value: Any) -> Any:
+    """``value`` with every NaN and infinity replaced by None, which json.dumps can write as JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(v) for v in value]
+    return value
+
+
+def _client_variants(value: object) -> list[dict]:
+    variants = []
+    for entry in value if isinstance(value, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        clean = dict(entry)
+        for key in _VARIANT_TEXT_FIELDS:
+            if key in clean:
+                clean[key] = _client_text(clean[key])
+        for key, limit in _VARIANT_INT_FIELDS.items():
+            if key in clean:
+                count = _client_count(clean[key], limit)
+                if count is None:
+                    del clean[key]
+                else:
+                    clean[key] = count
+        variants.append(clean)
+    return variants
+
+
+def _enforce_client_contract(metadata: dict) -> dict:
+    """Coerce the fields clients decode with fixed types into those types.
+
+    Everything the pipeline writes already has them. This is the last check
+    before the bytes become permanent, so a future change or a hand-edited
+    styles.json cannot publish a day the app fails to read.
+    """
+    doc = _finite(metadata)
+    for field in CLIENT_TEXT_FIELDS:
+        if field in doc:
+            doc[field] = _client_text(doc[field])
+    if "variants" in doc:
+        doc["variants"] = _client_variants(doc["variants"])
+    if "license_details" in doc:
+        details = doc["license_details"]
+        if isinstance(details, dict):
+            doc["license_details"] = {k: _client_text(v) for k, v in details.items()}
+        else:
+            del doc["license_details"]
+    return doc
+
+
 def prepare_metadata_for_upload(
     metadata: dict,
     today: date | None = None,
     generated_at: datetime | None = None,
 ) -> dict:
-    """Return metadata augmented with stable upload-time fields."""
+    """Return metadata augmented with stable upload-time fields, in the shape clients decode."""
     today = today or utc_today()
     prepared = dict(metadata)
     prepared.setdefault("date", today.isoformat())
@@ -313,12 +397,17 @@ def prepare_metadata_for_upload(
     # published_date is always the UTC publish day, the same key the archive uses.
     prepared["published_date"] = today.isoformat()
     prepared.setdefault("generated_at", (generated_at or datetime.now(UTC)).isoformat())
-    return prepared
+    return _enforce_client_contract(prepared)
 
 
 def serialize_metadata(metadata: dict) -> bytes:
-    """Serialize metadata with canonical ordering for signing + upload."""
-    return json.dumps(metadata, indent=2, sort_keys=True).encode()
+    """Serialize metadata with canonical ordering for signing + upload.
+
+    allow_nan=False: json.dumps otherwise writes NaN and Infinity bare, which
+    is not JSON, and JSON.parse and kotlinx then reject the whole document.
+    prepare_metadata_for_upload already replaced them with null.
+    """
+    return json.dumps(metadata, indent=2, sort_keys=True, allow_nan=False).encode()
 
 
 def _already_published(today: date, overwrite: bool = False) -> AlreadyPublishedError:
@@ -454,9 +543,38 @@ def _dates_snapshot(client: GitHubReleases, releases: list[dict], today: date) -
         previous = published[earlier[-1]]
         asset = client.find_asset(previous, DATES_ASSET)
         if asset is not None:
-            dates.update(json.loads(client.download_asset(asset)).get("dates", []))
+            dates.update(_snapshot_dates(client.download_asset(asset), today))
     dates.add(today.isoformat())
     return json.dumps({"dates": sorted(dates, reverse=True)}).encode()
+
+
+def _snapshot_dates(data: bytes, today: date) -> list[str]:
+    """The real days up to ``today`` in a previous dates.json, ignoring anything else.
+
+    Releases are immutable, so a malformed snapshot is permanent. Raising here
+    failed every later publish, and an entry that is not a day (or one after
+    ``today``, which sorted above it) was copied into every snapshot after it.
+    A snapshot that cannot be read counts as missing: the published releases
+    folded in above still rebuild the list.
+    """
+    try:
+        parsed = json.loads(data)
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError
+        print(f"⚠ Ignoring a {DATES_ASSET} that is not JSON")
+        return []
+    entries = parsed.get("dates") if isinstance(parsed, dict) else None
+    if not isinstance(entries, list):
+        print(f"⚠ Ignoring a {DATES_ASSET} without a dates list")
+        return []
+    return [d for d in entries if isinstance(d, str) and _is_day(d) and d <= today.isoformat()]
+
+
+def _is_day(value: str) -> bool:
+    """True for a YYYY-MM-DD naming a real day, the only form the archive uses."""
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 def upload(

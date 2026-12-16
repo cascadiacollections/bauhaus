@@ -433,7 +433,11 @@ export class GitHubReleasesBucket implements R2Bucket {
     if (!parsed || !Array.isArray(parsed.dates)) {
       throw new StorageError(`dates.json in ${tag} is malformed`);
     }
-    const dates = parsed.dates.filter((d): d is string => typeof d === "string" && isCalendarDate(d));
+    // Nothing after `latest` is published: it is the newest release there is.
+    // A later entry showed up as the archive's newest day and in the feed.
+    const dates = parsed.dates.filter(
+      (d): d is string => typeof d === "string" && isCalendarDate(d) && d <= latest,
+    );
     return dates.includes(latest) ? dates : [...dates, latest];
   }
 
