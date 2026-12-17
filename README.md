@@ -111,7 +111,7 @@ All `GET` endpoints also support `HEAD` — returns the same response headers (i
 | `/api/today*` | `public, max-age=300, s-maxage=3600, stale-while-revalidate=604800` — short browser TTL since "today" rolls over daily; the edge TTL stays below the 24h publish interval so a PoP cannot serve yesterday's artwork past the next run |
 | `/api/archive` | Same as `/api/today*` — the index gains an entry every morning, so it cannot be immutable |
 | `/` (day viewer) | `public, no-cache` with an `ETag`: stored, but revalidated on every view (a `304` from the date index alone), so a page reopened after days never shows old art. A `400`/`404`/`503` page is `no-store` |
-| `/api/feed.atom` | `public, max-age=3600` with a strong `ETag` and `Last-Modified`; an `If-None-Match` request gets its `304` from the `dates.json` index alone (`If-Modified-Since` also reads the newest day's metadata) |
+| `/api/feed.atom` | `public, max-age=3600` with a strong `ETag` and `Last-Modified`; an `If-None-Match` request gets its `304` from the `dates.json` index alone (`If-Modified-Since` also reads the newest day's metadata, and is ignored unless it is an HTTP-date) |
 | `/api/YYYY-MM-DD*` | `public, max-age=31536000, s-maxage=31536000, immutable` — safe because publishing is write-once: the repo uses GitHub immutable releases, so a published date can never be rewritten (`--overwrite` fails with an explanation). Each day is assembled as a draft and published as the last step; the check runs before the fetch, before the draft, and again just before publishing |
 
 ### Archive index
@@ -290,11 +290,13 @@ Wire format:
 |-----------|----------|
 | Allowed origin, valid body | `204 No Content` |
 | Disallowed or missing `Origin` | `403 Forbidden` |
-| Non-POST method | `405 Method Not Allowed` |
+| Non-POST method | `405 Method Not Allowed`, with `Allow: POST, OPTIONS` |
 | Body > 4 KB | `413 Payload Too Large` |
 | `OPTIONS` preflight (allowed origin) | `204` with CORS headers |
 
-CORS response includes `Access-Control-Allow-Origin: <echoed>`, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type`.
+CORS response includes `Access-Control-Allow-Origin: <echoed>`, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type`. Every telemetry response carries `Vary: Origin`.
+
+Fields are cut to fit Analytics Engine's limits rather than refused: the page host (the index) to 96 bytes, `name`, `rating`, `navigationType` and the host blob to 256 bytes, and `message`, `source` and the path to 4 KB. Past those limits `writeDataPoint()` throws.
 
 Query stored data via the Cloudflare dashboard SQL editor or:
 ```bash
@@ -551,7 +553,7 @@ Monet, Hokusai, Cezanne, Turner, Hiroshige, Seurat, Degas, Klimt, Van Gogh, Gaug
 |-----------|---------|
 | Code | MIT |
 | Input art (Unsplash) | [Unsplash License](https://unsplash.com/license) (allows derivatives and commercial use) |
-| Input art (Met/AIC) | CC0 (public domain collections) |
+| Input art (Met/AIC) | CC0: only records whose own `isPublicDomain` (Met) or `is_public_domain` (AIC) is `true`. Neither API's search filter is relied on: the Met's v1.1 search ignores `isPublicDomain`, and AIC's plain listing ignored `is_public_domain` |
 | Style references | CC0 (same museum sources) |
 | AdaIN model | MIT ([naoto0804/pytorch-AdaIN](https://github.com/naoto0804/pytorch-AdaIN)) |
 | NIMA scoring model | MIT ([titu1994/neural-image-assessment](https://github.com/titu1994/neural-image-assessment)) |

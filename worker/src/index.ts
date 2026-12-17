@@ -223,7 +223,45 @@ function telemetryCorsHeaders(origin: string): Record<string, string> {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "POST",
     "Access-Control-Allow-Headers": "content-type",
+    ...TELEMETRY_VARY,
   };
+}
+
+/**
+ * Every telemetry response depends on the Origin header: allowed origins get
+ * their own Access-Control-Allow-Origin, any other gets a 403. Without Vary a
+ * cache in between could hand one origin's answer to another.
+ */
+const TELEMETRY_VARY = { "Vary": "Origin" } as const;
+
+// Analytics Engine's per-data-point limits. workerd's writeDataPoint() throws a
+// TypeError past any of them, which escaped as a 503: an `url` or `source` of
+// https://<97 characters of host>/ was enough. Real values are far shorter, so
+// the fields are cut to fit rather than the report refused.
+/** Bytes in the single index (the page's host). */
+const AE_INDEX_BYTES = 96;
+/** Bytes kept of a short field: a host (DNS names stop at 253), a metric name or rating. */
+const SHORT_BLOB_BYTES = 256;
+/** Bytes kept of a long field: a message, a URL or a path. */
+const LONG_BLOB_BYTES = 4096;
+
+const utf8 = new TextEncoder();
+
+/**
+ * `value` cut to at most `maxBytes` of UTF-8, on a code point boundary.
+ * Exported for tests.
+ */
+export function truncateUtf8(value: string, maxBytes: number): string {
+  if (utf8.encode(value).byteLength <= maxBytes) return value;
+  let out = "";
+  let used = 0;
+  for (const ch of value) {
+    const size = utf8.encode(ch).byteLength;
+    if (used + size > maxBytes) break;
+    out += ch;
+    used += size;
+  }
+  return out;
 }
 
 export function classifyUA(ua: string): "mobile" | "desktop" {
@@ -241,7 +279,7 @@ async function handleTelemetry(
   // Handle OPTIONS preflight
   if (request.method === "OPTIONS") {
     if (!allowedOrigins.has(origin)) {
-      return new Response(null, { status: 403 });
+      return new Response(null, { status: 403, headers: TELEMETRY_VARY });
     }
     return new Response(null, {
       status: 204,
@@ -249,14 +287,17 @@ async function handleTelemetry(
     });
   }
 
-  // Only POST accepted
+  // Only POST accepted. RFC 9110 §15.5.6: a 405 says which methods are.
   if (request.method !== "POST") {
-    return new Response("Method Not Allowed", { status: 405 });
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: { "Allow": "POST, OPTIONS", ...TELEMETRY_VARY },
+    });
   }
 
   // Validate origin
   if (!allowedOrigins.has(origin)) {
-    return new Response("Forbidden", { status: 403 });
+    return new Response("Forbidden", { status: 403, headers: TELEMETRY_VARY });
   }
 
   // Reject oversized requests early via Content-Length
@@ -310,15 +351,15 @@ async function handleTelemetry(
 
     env.WEB_VITALS.writeDataPoint({
       blobs: [
-        text(data.name),
-        text(data.rating),
-        text(data.navigationType),
-        host,
-        urlPath,
+        short(text(data.name)),
+        short(text(data.rating)),
+        short(text(data.navigationType)),
+        short(host),
+        long(urlPath),
         uaClass,
       ],
       doubles: [num(data.value)],
-      indexes: [host],
+      indexes: [truncateUtf8(host, AE_INDEX_BYTES)],
     });
   } else {
     // /api/err
@@ -334,14 +375,14 @@ async function handleTelemetry(
 
     env.WEB_ERRORS.writeDataPoint({
       blobs: [
-        text(data.message),
-        text(data.source),
-        host,
-        urlPath,
+        long(text(data.message)),
+        long(text(data.source)),
+        short(host),
+        long(urlPath),
         uaClass,
       ],
       doubles: [num(data.lineno), num(data.colno)],
-      indexes: [host],
+      indexes: [truncateUtf8(host, AE_INDEX_BYTES)],
     });
   }
 
@@ -792,10 +833,58 @@ function feedHeaders(etag: string, lastModifiedMs?: number): Record<string, stri
   return headers;
 }
 
-/** True when If-Modified-Since is at or after the last modification (second precision). */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH = MONTHS.join("|");
+const TIME = "(\\d{2}):(\\d{2}):(\\d{2})";
+const IMF_FIXDATE = new RegExp(`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\\d{2}) (${MONTH}) (\\d{4}) ${TIME} GMT$`);
+const RFC850_DATE = new RegExp(
+  `^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\\d{2})-(${MONTH})-(\\d{2}) ${TIME} GMT$`,
+);
+const ASCTIME_DATE = new RegExp(`^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (${MONTH}) ( \\d|\\d{2}) ${TIME} (\\d{4})$`);
+
+/**
+ * An HTTP-date (RFC 9110 §5.6.7) in epoch ms, or null for anything else.
+ *
+ * Date.parse accepts far more: "0" is 2000-01-01, "2030" is 2030-01-01, and a
+ * client that sent one of those got 304s for years. RFC 9110 §13.1.3 says an
+ * If-Modified-Since that is not an HTTP-date is ignored. All three formats are
+ * accepted, as recipients must; a two-digit RFC 850 year more than 50 years
+ * ahead is read as the past century.
+ */
+export function parseHttpDate(value: string, nowMs: number = Date.now()): number | null {
+  let day: string, month: string, year: number, hh: string, mm: string, ss: string;
+  let m = IMF_FIXDATE.exec(value);
+  if (m) {
+    [, day, month, , hh, mm, ss] = m;
+    year = Number(m[3]);
+  } else if ((m = RFC850_DATE.exec(value))) {
+    [, day, month, , hh, mm, ss] = m;
+    year = 2000 + Number(m[3]);
+    if (year > new Date(nowMs).getUTCFullYear() + 50) year -= 100;
+  } else if ((m = ASCTIME_DATE.exec(value))) {
+    [, month, day, hh, mm, ss] = m;
+    year = Number(m[6]);
+  } else {
+    return null;
+  }
+  const monthIndex = MONTHS.indexOf(month);
+  const d = Number(day.trim());
+  const ms = Date.UTC(year, monthIndex, d, Number(hh), Number(mm), Number(ss));
+  const back = new Date(ms);
+  // Date.UTC rolls 31 Feb over into March and 24:00 into the next day.
+  if (
+    back.getUTCFullYear() !== year || back.getUTCMonth() !== monthIndex || back.getUTCDate() !== d ||
+    back.getUTCHours() !== Number(hh) || back.getUTCMinutes() !== Number(mm) || back.getUTCSeconds() !== Number(ss)
+  ) {
+    return null;
+  }
+  return ms;
+}
+
+/** True when If-Modified-Since is an HTTP-date at or after the last modification (second precision). */
 function notModifiedSince(ifModifiedSince: string, lastModifiedMs: number): boolean {
-  const since = Date.parse(ifModifiedSince);
-  return !Number.isNaN(since) && Math.floor(lastModifiedMs / 1000) * 1000 <= since;
+  const since = parseHttpDate(ifModifiedSince);
+  return since !== null && Math.floor(lastModifiedMs / 1000) * 1000 <= since;
 }
 
 /**
@@ -1382,6 +1471,14 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
 /** A telemetry field as a string; anything but a string or number is dropped. */
 function text(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
+}
+
+function short(value: string): string {
+  return truncateUtf8(value, SHORT_BLOB_BYTES);
+}
+
+function long(value: string): string {
+  return truncateUtf8(value, LONG_BLOB_BYTES);
 }
 
 /** A telemetry field as a number; anything but a finite number is 0. */

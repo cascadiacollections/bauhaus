@@ -51,6 +51,10 @@ SKIP_SUBJECT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Search terms for landscapes_only runs, one picked per candidate.
+LANDSCAPE_QUERIES = ("landscape", "seascape", "river", "coast", "mountain", "sunset",
+                     "harbor", "garden", "forest", "village", "sky", "winter")
+
 # Network failures tolerated before a source is declared unreachable.
 MAX_ATTEMPTS = 10
 
@@ -277,6 +281,25 @@ AIC_HEADERS = {
     "AIC-User-Agent": USER_AGENT,
 }
 
+# The AIC artworks search, filtered to public-domain works. The plain
+# /api/v1/artworks listing ignores ?is_public_domain=true: it pages through all
+# ~133k artworks, about half of them in copyright, and the pipeline would have
+# published whatever it drew as CC0. The search applies the filter (~62k
+# works), but only its first 1000 results can be paged to.
+AIC_PUBLIC_DOMAIN_QUERY = {"query[term][is_public_domain]": "true"}
+AIC_SEARCH_WINDOW = 1000
+AIC_FIELDS = "id,title,artist_title,date_display,image_id,artwork_type_title,is_public_domain"
+
+
+def _is_public_domain(flag: object) -> bool:
+    """True only for a record that says, as JSON true, that it is public domain.
+
+    A missing, null, string or numeric flag is not a licence: the work is
+    published under CC0-1.0 on the strength of this field alone.
+    """
+    return flag is True
+
+
 _session = requests.Session()
 _session.headers.update({"User-Agent": USER_AGENT})
 
@@ -357,9 +380,7 @@ def fetch_met(landscapes_only: bool = True, quality_gate: bool = True) -> Artwor
         try:
             dept_id = random.choice(MET_DEPARTMENTS)
             if landscapes_only:
-                query = random.choice(["landscape", "seascape", "river", "coast",
-                                       "mountain", "sunset", "harbor", "garden",
-                                       "forest", "village", "sky", "winter"])
+                query = random.choice(LANDSCAPE_QUERIES)
             else:
                 query = "*"
             # v1/search was retired 2026-10-01 (410 Gone). v1.1 is paginated
@@ -395,6 +416,13 @@ def fetch_met(landscapes_only: bool = True, quality_gate: bool = True) -> Artwor
                 timeout=15,
             ).json(), f"Met object {obj_id}")
 
+            # The search's isPublicDomain=true is not a filter: v1.1 returns the
+            # same total with it, without it and with =false. Only the record's
+            # own flag says the work is public domain, and that is what lets
+            # the metadata call it CC0.
+            if not _is_public_domain(obj.get("isPublicDomain")):
+                print(f"Met object {obj_id} is not public domain", file=sys.stderr)
+                continue
             if not obj.get("primaryImage"):
                 print(f"Met object {obj_id} has no primary image", file=sys.stderr)
                 continue
@@ -452,11 +480,14 @@ def fetch_artic(landscapes_only: bool = True, quality_gate: bool = True) -> Artw
     while candidates < MAX_CANDIDATES and network_failures < MAX_ATTEMPTS:
         candidates += 1
         try:
-            page = random.randint(1, 5000)
+            page = random.randint(1, AIC_SEARCH_WINDOW)
+            params: dict = {**AIC_PUBLIC_DOMAIN_QUERY, "fields": AIC_FIELDS, "limit": 1, "page": page}
+            if landscapes_only:
+                # Ranks landscapes first; each term has its own 1000-result window.
+                params["q"] = random.choice(LANDSCAPE_QUERIES)
             resp = _get(
-                f"https://api.artic.edu/api/v1/artworks"
-                f"?fields=id,title,artist_title,date_display,image_id,artwork_type_title"
-                f"&is_public_domain=true&limit=1&page={page}",
+                "https://api.artic.edu/api/v1/artworks/search",
+                params=params,
                 timeout=15,
                 headers=AIC_HEADERS,
             ).json()
@@ -470,6 +501,9 @@ def fetch_artic(landscapes_only: bool = True, quality_gate: bool = True) -> Artw
 
             item = _object(data[0], f"AIC page {page} artwork")
             item_id = _object_id(item.get("id"), f"AIC page {page} artwork id")
+            if not _is_public_domain(item.get("is_public_domain")):
+                print(f"AIC artwork {item_id} is not public domain", file=sys.stderr)
+                continue
             image_id = item.get("image_id")
             if not image_id:
                 print(f"AIC artwork {item_id} has no image", file=sys.stderr)

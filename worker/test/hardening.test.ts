@@ -6,7 +6,8 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import worker from "../src/index";
+import worker, { truncateUtf8 } from "../src/index";
+import { checkDataPoint } from "./fuzz/analytics";
 import { publish, serve, type Bytes } from "./fuzz/github";
 
 const TODAY = "2026-11-08";
@@ -16,8 +17,9 @@ const ORIGIN = "https://kevintcoughlin.com";
 function env() {
   return {
     ASSETS_REPO: "cascadiacollections/bauhaus",
-    WEB_VITALS: { writeDataPoint: vi.fn() } as unknown as AnalyticsEngineDataset,
-    WEB_ERRORS: { writeDataPoint: vi.fn() } as unknown as AnalyticsEngineDataset,
+    // As strict as production's writeDataPoint, which throws past its limits.
+    WEB_VITALS: { writeDataPoint: vi.fn(checkDataPoint) } as unknown as AnalyticsEngineDataset,
+    WEB_ERRORS: { writeDataPoint: vi.fn(checkDataPoint) } as unknown as AnalyticsEngineDataset,
     ALLOWED_ORIGINS: ORIGIN,
   };
 }
@@ -260,5 +262,55 @@ describe("paths the suites above leave out", () => {
       const missing = await worker.fetch(req(`/api/${PREV}/original?progressive=true`, { method }), env());
       expect(missing.status, method).toBe(404);
     }
+  });
+});
+
+describe("telemetry fits Analytics Engine and says how it varies", () => {
+  const post = (path: string, body: unknown) =>
+    req(path, {
+      method: "POST",
+      headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("stores a report whose page host is longer than the 96-byte index", async () => {
+    // writeDataPoint threw "Size of indexes[0] exceeds 96 bytes", answered as a 503.
+    const host = `${"a".repeat(120)}.example`;
+    for (const [path, body] of [
+      ["/api/vitals", { name: "LCP", value: 1, rating: "good", url: `https://${host}/` }],
+      ["/api/err", { message: "boom", source: `https://${host}/app.js`, lineno: 1, colno: 1 }],
+    ] as const) {
+      const e = env();
+      const res = await worker.fetch(post(path, body), e);
+      expect(res.status, path).toBe(204);
+      const dataset = path === "/api/vitals" ? e.WEB_VITALS : e.WEB_ERRORS;
+      const point = (dataset.writeDataPoint as ReturnType<typeof vi.fn>).mock.calls[0][0] as AnalyticsEngineDataPoint;
+      expect(point.indexes).toEqual(["a".repeat(96)]);
+    }
+  });
+
+  it("truncates on a code point boundary, within the byte budget", () => {
+    expect(truncateUtf8("ab", 5)).toBe("ab");
+    expect(truncateUtf8("€€", 5)).toBe("€");
+    expect(truncateUtf8("a😀", 4)).toBe("a");
+    expect(truncateUtf8("😀", 0)).toBe("");
+  });
+
+  it("every telemetry answer carries Vary: Origin, and a 405 lists what is allowed", async () => {
+    const cases: [Request, number][] = [
+      [post("/api/vitals", { name: "LCP" }), 204],
+      [req("/api/vitals", { method: "POST", headers: { Origin: "https://evil.example" }, body: "{}" }), 403],
+      [req("/api/err", { method: "OPTIONS", headers: { Origin: ORIGIN } }), 204],
+      [req("/api/err", { method: "OPTIONS", headers: { Origin: "https://evil.example" } }), 403],
+      [req("/api/err"), 405],
+    ];
+    for (const [request, status] of cases) {
+      const res = await worker.fetch(request, env());
+      const label = `${request.method} ${request.url}`;
+      expect(res.status, label).toBe(status);
+      expect(res.headers.get("Vary"), label).toBe("Origin");
+    }
+    const res = await worker.fetch(req("/api/vitals"), env());
+    expect(res.headers.get("Allow")).toBe("POST, OPTIONS");
   });
 });

@@ -320,7 +320,7 @@ class TestArticRequests:
     def test_iiif_request_avoids_url_in_user_agent_and_caps_width(self):
         listing = MagicMock()
         listing.json.return_value = {"data": [{
-            "id": 1, "title": "River Landscape", "image_id": "abc",
+            "is_public_domain": True, "id": 1, "title": "River Landscape", "image_id": "abc",
             "artwork_type_title": "Painting",
         }]}
         with patch("fetch._get", side_effect=[listing, requests.RequestException("stop")]) as get, \
@@ -332,6 +332,75 @@ class TestArticRequests:
         headers = iiif_call.kwargs["headers"]
         assert "http" not in headers["User-Agent"]
         assert headers["AIC-User-Agent"] == fetch.USER_AGENT
+
+    def test_queries_the_public_domain_search_not_the_listing(self):
+        """/api/v1/artworks ignores ?is_public_domain=true; half of what it pages through is in copyright."""
+        with patch("fetch._get", side_effect=requests.RequestException("stop")) as get, \
+             patch("fetch.random.randint", return_value=fetch.AIC_SEARCH_WINDOW), \
+             patch("fetch.MAX_ATTEMPTS", 1), \
+             pytest.raises(RuntimeError):
+            fetch.fetch_artic()
+        call = get.call_args_list[0]
+        assert call.args[0] == "https://api.artic.edu/api/v1/artworks/search"
+        params = call.kwargs["params"]
+        assert params["query[term][is_public_domain]"] == "true"
+        assert "is_public_domain" in params["fields"].split(",")
+        # The search refuses to page past its first 1000 results (HTTP 403).
+        assert params["limit"] * params["page"] <= 1000
+        assert params["q"] in fetch.LANDSCAPE_QUERIES
+
+
+class TestPublicDomainOnly:
+    """A record is published as CC0-1.0 only when it says, as JSON true, that it is public domain.
+
+    Neither museum's search filters on it: the Met's v1.1 search returns the
+    same total with isPublicDomain=true, =false or without it, and AIC's
+    listing ignored is_public_domain=true. A copyrighted work drawn from either
+    went out with license CC0-1.0.
+    """
+
+    NOT_PUBLIC_DOMAIN = (False, None, "true", 1, [True], {"value": True})
+
+    def test_aic_copyrighted_record_is_skipped_before_its_image_is_downloaded(self):
+        responses = []
+        for flag in self.NOT_PUBLIC_DOMAIN:
+            item = {"id": 9, "title": "Harbor", "image_id": "abc", "is_public_domain": flag}
+            responses.append(_resp({"data": [item]}))
+        responses.append(_resp({"data": [{"id": 8, "title": "Harbor", "image_id": "abc"}]}))  # flag missing
+        responses += TestMalformedRecords._aic(
+            {"is_public_domain": True, "id": 2, "title": "Harbor", "image_id": "abc"},
+        )
+        with patch("fetch._get", side_effect=responses) as get, patch("fetch.time.sleep") as sleep:
+            art = fetch.fetch_artic(quality_gate=False)
+        assert art.source_url == "https://www.artic.edu/artworks/2"
+        assert art.to_metadata()["license"] == "CC0-1.0"
+        assert get.call_count == len(responses)
+        assert sum("/iiif/" in str(c.args[0]) for c in get.call_args_list) == 1
+        assert sleep.call_count == 0  # a content rejection, not a network failure
+
+    def test_met_copyrighted_record_is_skipped_before_its_image_is_downloaded(self):
+        search = _resp({"total": 1, "objectIDs": [7]})
+        responses = []
+        for flag in self.NOT_PUBLIC_DOMAIN:
+            obj = {"title": "River", "primaryImage": "https://images.example/7.jpg", "isPublicDomain": flag}
+            responses += [search, search, _resp(obj)]
+        responses += [search, search, _resp({"title": "River", "primaryImage": "https://images.example/7.jpg"})]
+        responses += TestMalformedRecords._met(
+            {"isPublicDomain": True, "title": "Lake", "primaryImage": "https://images.example/8.jpg"},
+        )
+        with patch("fetch._get", side_effect=responses) as get, patch("fetch.time.sleep") as sleep:
+            art = fetch.fetch_met(quality_gate=False)
+        assert art.title == "Lake"
+        assert art.to_metadata()["license"] == "CC0-1.0"
+        assert [str(c.args[0]) for c in get.call_args_list].count("https://images.example/7.jpg") == 0
+        assert sleep.call_count == 0
+
+    def test_a_source_of_only_copyrighted_records_runs_out(self):
+        item = {"id": 1, "title": "Harbor", "image_id": "abc", "is_public_domain": False}
+        listing = _resp({"data": [item]})
+        with patch("fetch._get", return_value=listing), \
+             pytest.raises(RuntimeError, match="candidate artworks were rejected"):
+            fetch.fetch_artic(quality_gate=False)
 
 
 class TestLandscapeOrientation:
@@ -389,6 +458,7 @@ class TestBudgets:
             "total": 1,
             "objectIDs": [1],
             "title": "Portrait of a Lady",
+            "isPublicDomain": True,
             "primaryImage": "https://example.invalid/x.jpg",
         }
         return resp
@@ -589,7 +659,7 @@ class TestMalformedRecords:
         return [_resp({"data": [item]}), _resp(content=image if image is not None else _tiny_jpeg())]
 
     def test_met_null_title_and_date_are_normalised(self):
-        obj = {"title": None, "primaryImage": "https://images.example/7.jpg",
+        obj = {"isPublicDomain": True, "title": None, "primaryImage": "https://images.example/7.jpg",
                "artistDisplayName": None, "objectDate": None}
         with patch("fetch._get", side_effect=self._met(obj)):
             art = fetch.fetch_met(quality_gate=False)
@@ -599,7 +669,7 @@ class TestMalformedRecords:
         assert art.source_url.endswith("/7")
 
     def test_aic_null_title_and_date_are_normalised(self):
-        item = {"id": 3, "title": None, "artist_title": None, "date_display": None,
+        item = {"is_public_domain": True, "id": 3, "title": None, "artist_title": None, "date_display": None,
                 "image_id": "abc-123", "artwork_type_title": None}
         with patch("fetch._get", side_effect=self._aic(item)):
             art = fetch.fetch_artic(quality_gate=False)
@@ -609,12 +679,12 @@ class TestMalformedRecords:
         assert art.source_url == "https://www.artic.edu/artworks/3"
 
     def test_blank_title_is_untitled(self):
-        item = {"id": 3, "title": "   ", "image_id": "abc"}
+        item = {"is_public_domain": True, "id": 3, "title": "   ", "image_id": "abc"}
         with patch("fetch._get", side_effect=self._aic(item)):
             assert fetch.fetch_artic(quality_gate=False).title == "Untitled"
 
     def test_wrong_typed_optional_fields_are_normalised(self):
-        obj = {"title": {"en": "River"}, "primaryImage": "https://images.example/7.jpg",
+        obj = {"isPublicDomain": True, "title": {"en": "River"}, "primaryImage": "https://images.example/7.jpg",
                "artistDisplayName": ["A", "B"], "objectDate": 1889}
         with patch("fetch._get", side_effect=self._met(obj)):
             art = fetch.fetch_met(quality_gate=False)
@@ -624,11 +694,12 @@ class TestMalformedRecords:
 
     def test_met_record_without_usable_image_url_is_skipped(self):
         """Missing, null, non-string and non-http image URLs are all unusable."""
-        good = {"title": "River", "primaryImage": "https://images.example/7.jpg"}
+        good = {"isPublicDomain": True, "title": "River", "primaryImage": "https://images.example/7.jpg"}
         search = _resp({"total": 1, "objectIDs": [7]})
         responses = []
-        for bad in ({"title": "River"}, {"primaryImage": None}, {"primaryImage": 42},
-                    {"primaryImage": "file:///etc/passwd"}):
+        pd = {"isPublicDomain": True}
+        for bad in ({**pd, "title": "River"}, {**pd, "primaryImage": None}, {**pd, "primaryImage": 42},
+                    {**pd, "primaryImage": "file:///etc/passwd"}):
             responses += [search, search, _resp(bad)]
         responses += self._met(good)
         with patch("fetch._get", side_effect=responses) as get, \
@@ -640,10 +711,11 @@ class TestMalformedRecords:
 
     def test_aic_record_without_usable_image_id_is_skipped(self):
         responses = []
-        for bad in ({"id": 1, "image_id": None}, {"id": 1}, {"id": 1, "image_id": 99},
-                    {"id": 1, "image_id": "../../evil"}):
+        pd = {"is_public_domain": True}
+        for bad in ({**pd, "id": 1, "image_id": None}, {**pd, "id": 1}, {**pd, "id": 1, "image_id": 99},
+                    {**pd, "id": 1, "image_id": "../../evil"}):
             responses.append(_resp({"data": [bad]}))
-        responses += self._aic({"id": 2, "title": "Harbor", "image_id": "good-id"})
+        responses += self._aic({"is_public_domain": True, "id": 2, "title": "Harbor", "image_id": "good-id"})
         with patch("fetch._get", side_effect=responses) as get:
             art = fetch.fetch_artic(quality_gate=False)
         assert art.title == "Harbor"
@@ -655,23 +727,23 @@ class TestMalformedRecords:
             _resp(["not", "an", "object"]),          # listing is not an object
             _resp({"data": {"id": 1}}),              # data is not a list
             _resp({"data": ["not-an-object"]}),      # item is not an object
-            _resp({"data": [{"id": "1", "image_id": "abc"}]}),  # id is not an int
-            _resp({"data": [{"id": True, "image_id": "abc"}]}),  # bool is not an id
+            _resp({"data": [{"is_public_domain": True, "id": "1", "image_id": "abc"}]}),  # id is not an int
+            _resp({"data": [{"is_public_domain": True, "id": True, "image_id": "abc"}]}),  # bool is not an id
         ]
-        responses += self._aic({"id": 2, "title": "Harbor", "image_id": "abc"})
+        responses += self._aic({"is_public_domain": True, "id": 2, "title": "Harbor", "image_id": "abc"})
         with patch("fetch._get", side_effect=responses):
             assert fetch.fetch_artic(quality_gate=False).source_url.endswith("/2")
 
     def test_met_wrong_typed_search_is_skipped(self):
         responses = [_resp({"total": "lots"}),
                      _resp({"total": 1}), _resp({"total": 1, "objectIDs": ["x/../1"]})]
-        responses += self._met({"title": "River", "primaryImage": "https://images.example/7.jpg"})
+        responses += self._met({"isPublicDomain": True, "title": "River", "primaryImage": "https://images.example/7.jpg"})
         with patch("fetch._get", side_effect=responses):
             assert fetch.fetch_met(quality_gate=False).title == "River"
 
     def test_empty_or_undecodable_image_is_skipped_without_quality_gate(self):
         """The quality gate is optional; a broken image never is."""
-        item = {"id": 2, "title": "Harbor", "image_id": "abc"}
+        item = {"is_public_domain": True, "id": 2, "title": "Harbor", "image_id": "abc"}
         responses = self._aic(item, image=b"") + self._aic(item, image=b"<html>") + self._aic(item)
         with patch("fetch._get", side_effect=responses) as get:
             art = fetch.fetch_artic(quality_gate=False)
@@ -679,7 +751,8 @@ class TestMalformedRecords:
         assert get.call_count == 6
 
     def test_source_that_only_sends_malformed_records_runs_out(self):
-        with patch("fetch._get", return_value=_resp({"data": [{"id": 1, "image_id": None}]})), \
+        no_image = {"is_public_domain": True, "id": 1, "image_id": None}
+        with patch("fetch._get", return_value=_resp({"data": [no_image]})), \
              pytest.raises(RuntimeError, match="candidate artworks were rejected"):
             fetch.fetch_artic(quality_gate=False)
 
@@ -841,8 +914,8 @@ def test_http_url_that_requests_cannot_prepare_is_unusable(url):
 
 def test_unrequestable_image_url_is_a_skipped_record_not_a_network_failure():
     search = _resp({"total": 1, "objectIDs": [7]})
-    bad = _resp({"title": "River", "primaryImage": "https://exa mple.com/7.jpg"})
-    good = _resp({"title": "Harbor", "primaryImage": "https://images.example/7.jpg"})
+    bad = _resp({"isPublicDomain": True, "title": "River", "primaryImage": "https://exa mple.com/7.jpg"})
+    good = _resp({"isPublicDomain": True, "title": "Harbor", "primaryImage": "https://images.example/7.jpg"})
     responses = [search, search, bad, search, search, good, _resp(content=_tiny_jpeg())]
     with patch("fetch._get", side_effect=responses) as get, patch("fetch.time.sleep") as sleep:
         art = fetch.fetch_met(quality_gate=False)
@@ -918,7 +991,7 @@ class TestUnpairedSurrogates:
     def test_fetched_title_artist_and_date_can_be_printed(self):
         obj = json.loads(
             '{"title": "Lake \\ud83d", "artistDisplayName": "\\udfff", "objectDate": "18\\ud800",'
-            ' "primaryImage": "https://images.example/7.jpg"}'
+            ' "primaryImage": "https://images.example/7.jpg", "isPublicDomain": true}'
         )
         search = _resp({"total": 1, "objectIDs": [7]})
         with patch("fetch._get", side_effect=[search, search, _resp(obj), _resp(content=_tiny_jpeg())]):
@@ -993,11 +1066,13 @@ class TestImageDownloadCap:
         assert resp.closed
 
     def test_every_fetcher_caps_its_image_download(self):
-        met = TestMalformedRecords._met({"title": "River", "primaryImage": "https://images.example/7.jpg"})
+        met = TestMalformedRecords._met({"isPublicDomain": True, "title": "River", "primaryImage": "https://images.example/7.jpg"})
         with patch("fetch._get", side_effect=met) as get:
             fetch.fetch_met(quality_gate=False)
         assert get.call_args.kwargs["max_bytes"] == fetch.MAX_IMAGE_BYTES
-        aic = TestMalformedRecords._aic({"id": 3, "title": "River", "image_id": "abc-123"})
+        aic = TestMalformedRecords._aic(
+            {"is_public_domain": True, "id": 3, "title": "River", "image_id": "abc-123"},
+        )
         with patch("fetch._get", side_effect=aic) as get:
             fetch.fetch_artic(quality_gate=False)
         assert get.call_args.kwargs["max_bytes"] == fetch.MAX_IMAGE_BYTES
@@ -1009,7 +1084,7 @@ class TestImageDownloadCap:
 
     def test_an_oversized_image_costs_a_candidate_not_a_network_attempt(self):
         search = _resp({"total": 1, "objectIDs": [7]})
-        obj = _resp({"title": "River", "primaryImage": "https://images.example/7.jpg"})
+        obj = _resp({"isPublicDomain": True, "title": "River", "primaryImage": "https://images.example/7.jpg"})
         responses = [search, search, obj, fetch.UnusableRecord("over the limit"),
                      search, search, obj, _resp(content=_tiny_jpeg())]
         with patch("fetch._get", side_effect=responses), patch("fetch.time.sleep") as sleep:
