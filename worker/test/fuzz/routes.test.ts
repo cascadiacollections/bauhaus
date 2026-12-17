@@ -16,9 +16,11 @@ import worker, {
   hasInvalidFormat,
   negotiateFormat,
   parseArchiveQuery,
+  parseHttpDate,
   strippedVariantEtag,
 } from "../../src/index";
 import { stripJpegMetadata } from "../../src/jpeg";
+import { checkDataPoint } from "./analytics";
 import { fc, FUZZ_TIMEOUT, runs } from "./config";
 import { FakeCache, IMMUTABLE, makeCtx, publish, serve, UPSTREAM_URL, type Bytes } from "./github";
 import { JPEG_SEEDS } from "./jpeg-seeds";
@@ -103,8 +105,8 @@ afterEach(() => {
 });
 
 function makeEnv() {
-  const vitals = vi.fn();
-  const errors = vi.fn();
+  const vitals = vi.fn(checkDataPoint);
+  const errors = vi.fn(checkDataPoint);
   return {
     env: {
       ASSETS_REPO: "cascadiacollections/bauhaus",
@@ -309,6 +311,9 @@ async function send(req: Request): Promise<Seen> {
   if (telemetry) {
     // Telemetry CORS is an allowlist: never a wildcard, never a reflection.
     expect([null, ALLOWED_ORIGIN], label).toContain(allowOrigin);
+    // Which of those it is depends on Origin, so every answer says so.
+    expect(res.headers.get("Vary"), label).toBe("Origin");
+    if (res.status === 405) expect(res.headers.get("Allow"), label).toBe("POST, OPTIONS");
     return { status: res.status, headers: res.headers, body: bytes };
   }
   expect(allowOrigin, label).toBe("*");
@@ -418,6 +423,27 @@ describe("fuzz: worker.fetch", () => {
   });
 });
 
+/**
+ * Page URLs as a browser or a forged report could send them: hosts and paths
+ * long enough, or multi-byte enough, to pass Analytics Engine's limits once
+ * parsed (a host is the 96-byte index; a path is percent-encoded, three bytes
+ * per byte of UTF-8).
+ */
+const pageUrl = fc.oneof(
+  fc
+    .string({ unit: fc.constantFrom("a", "z", "0", "-", ".", "ü", "€", "😀", "Ａ"), minLength: 1, maxLength: 300 })
+    .map((host) => `https://${host}x.example/`),
+  fc
+    .string({ unit: fc.constantFrom("a", " ", "<", "é", "€", "😀", "%", "/"), maxLength: 1300 })
+    .map((path) => `https://kevintcoughlin.com/${path}`),
+  fc.constantFrom(
+    `https://${"a".repeat(97)}/`,
+    `https://${"ü".repeat(40)}.example/`,
+    `http://${"b".repeat(250)}.example:8080/${"€".repeat(1300)}`,
+    `foo://${"é".repeat(200)}/x`,
+  ),
+);
+
 describe("fuzz: telemetry ingestion", () => {
   it("writes one well-typed data point for a JSON object from an allowed origin, and nothing otherwise", { timeout: FUZZ_TIMEOUT }, async () => {
     const report = fc.oneof(
@@ -429,7 +455,11 @@ describe("fuzz: telemetry ingestion", () => {
               fc.constantFrom("name", "value", "rating", "navigationType", "url", "message", "source", "lineno", "colno", "toString", "__proto__"),
               fc.string({ maxLength: 5 }),
             ),
-            fc.oneof(fc.jsonValue({ maxDepth: 2 }), fc.constantFrom("https://kevintcoughlin.com/a?b#c", "http://[::1]:8/x", "//x", 1e308, -0)),
+            fc.oneof(
+              fc.jsonValue({ maxDepth: 2 }),
+              fc.constantFrom("https://kevintcoughlin.com/a?b#c", "http://[::1]:8/x", "//x", 1e308, -0),
+              pageUrl,
+            ),
             { maxKeys: 8 },
           )
           .map((value) => JSON.stringify(value)),
@@ -467,7 +497,8 @@ describe("fuzz: telemetry ingestion", () => {
             parsed = undefined;
           }
           const isReport = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
-          const expected = payload.length > 4096 ? 413 : isReport ? 204 : 400;
+          // The limit is in bytes, not UTF-16 units.
+          const expected = new TextEncoder().encode(payload).byteLength > 4096 ? 413 : isReport ? 204 : 400;
           expect(res.status).toBe(expected);
           if (expected !== 204) {
             expect(writes).toEqual([]);
@@ -484,6 +515,31 @@ describe("fuzz: telemetry ingestion", () => {
           expect(point.indexes).toHaveLength(1);
           expect(typeof point.indexes![0]).toBe("string");
           expect(point.blobs!.at(-1)).toMatch(/^(mobile|desktop)$/);
+        },
+      ),
+    );
+  });
+
+  it("any report that fits the body limit is stored, whatever its page URL and message", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom("/api/vitals", "/api/err"),
+        pageUrl,
+        fc.string({ unit: fc.constantFrom("x", "€", "😀", "\u0000"), maxLength: 1500 }),
+        async (target, url, message) => {
+          const report = target === "/api/vitals"
+            ? { name: "LCP", value: 1, rating: message, navigationType: "navigate", url }
+            : { message, source: url, lineno: 1, colno: 2 };
+          const payload = JSON.stringify(report);
+          fc.pre(new TextEncoder().encode(payload).byteLength <= 4096);
+          const { env, vitals, errors } = makeEnv();
+          const res = await worker.fetch(
+            request("POST", target, { Origin: ALLOWED_ORIGIN, "Content-Type": "application/json" }, payload),
+            env,
+          );
+          expect(res.status, payload.slice(0, 200)).toBe(204);
+          // checkDataPoint threw for anything Analytics Engine would refuse.
+          expect([...vitals.mock.results, ...errors.mock.results].map((r) => r.type)).toEqual(["return"]);
         },
       ),
     );
@@ -595,6 +651,25 @@ describe("fuzz: request parsing helpers", () => {
           expect(walked).toEqual(expected);
         },
       ),
+    );
+  });
+
+  it("parseHttpDate reads back exactly what toUTCString writes, and nothing Date.parse merely tolerates", () => {
+    const instant = fc.integer({ min: Date.UTC(1970, 0, 1), max: Date.UTC(9999, 11, 31, 23, 59, 59) });
+    fc.assert(
+      fc.property(instant, (ms) => {
+        const seconds = Math.floor(ms / 1000) * 1000;
+        expect(parseHttpDate(new Date(ms).toUTCString())).toBe(seconds);
+      }),
+    );
+    fc.assert(
+      fc.property(fc.oneof(headerText, fc.date({ noInvalidDate: true }).map((d) => d.toISOString())), (value) => {
+        const parsed = parseHttpDate(value);
+        if (parsed === null) return;
+        // Only the three HTTP-date shapes, naming a real instant.
+        expect(value).toMatch(/^[A-Z][a-z]{2,8},? (\d{2}[ -][A-Z][a-z]{2}[ -]\d{2,4} |[A-Z][a-z]{2} [ \d]\d )\d{2}:\d{2}:\d{2}( GMT| \d{4})$/);
+        expect(Number.isFinite(parsed)).toBe(true);
+      }),
     );
   });
 

@@ -291,6 +291,25 @@ describe("GET /api/feed.atom", () => {
     expect(res.status).toBe(200);
   });
 
+  it("ignores an If-Modified-Since that is not an HTTP-date", async () => {
+    // Date.parse read each of these as a date after the newest entry, so the
+    // reader got a 304 for every poll until that date had passed.
+    for (const value of ["2030", "0", "2026-10-25", "Sun, 25 Oct 2026 00:00:00 +0100", "25 Oct 2026 00:00 GMT",
+      "Sun, 25 Oct 2026 00:00:00 GMT, Mon, 26 Oct 2026 00:00:00 GMT", "Sun, 31 Feb 2026 00:00:00 GMT"]) {
+      const { env } = feedEnv(metasFor(["2026-10-24"]));
+      const res = await worker.fetch(feedRequest({ "If-Modified-Since": value }), env);
+      expect(res.status, value).toBe(200);
+    }
+  });
+
+  it("accepts all three HTTP-date formats in If-Modified-Since", async () => {
+    for (const value of ["Sun, 25 Oct 2026 00:00:00 GMT", "Sunday, 25-Oct-26 00:00:00 GMT", "Sun Oct 25 00:00:00 2026"]) {
+      const { env } = feedEnv(metasFor(["2026-10-24"]));
+      const res = await worker.fetch(feedRequest({ "If-Modified-Since": value }), env);
+      expect(res.status, value).toBe(304);
+    }
+  });
+
   it("ignores If-Modified-Since when If-None-Match is present", async () => {
     const { env } = feedEnv(metasFor(["2026-10-24"]));
     const res = await worker.fetch(

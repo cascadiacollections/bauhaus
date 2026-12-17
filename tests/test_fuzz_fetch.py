@@ -33,6 +33,10 @@ _NOT_JSON = object()
 
 _MET_OBJECT = re.compile(r"https://collectionapi\.metmuseum\.org/public/collection/v1/objects/\d+")
 _AIC_IMAGE = re.compile(r"https://www\.artic\.edu/iiif/2/[A-Za-z0-9-]+/full/843,/0/default\.jpg")
+_AIC_SEARCH = "https://api.artic.edu/api/v1/artworks/search"
+
+# The field that makes a record publishable as CC0-1.0, per route.
+_PUBLIC_DOMAIN_FIELD = {"met_object": "isPublicDomain", "aic_listing": "is_public_domain"}
 
 
 class _Response:
@@ -62,6 +66,8 @@ class FakeApi:
         self.served: dict[str, int] = {}
         self.transport_errors = 0
         self.unpreparable: list[str] = []
+        # The last record body served per route: the one a returned Artwork came from.
+        self.last: dict[str, object] = {}
 
     def _next(self, route: str):
         index = self.served.get(route, 0)
@@ -88,6 +94,12 @@ class FakeApi:
                 assert _MET_OBJECT.fullmatch(url), f"unexpected Met request {url!r}"
                 route = "met_object"
         elif url.startswith("https://api.artic.edu/"):
+            # The plain /artworks listing ignores is_public_domain; only the
+            # search applies it, and only within its first 1000 results.
+            assert url == _AIC_SEARCH, f"unexpected AIC request {url!r}"
+            assert params is not None and params.get("query[term][is_public_domain]") == "true", params
+            assert "is_public_domain" in params["fields"].split(","), params
+            assert params["limit"] * params["page"] <= 1000, params
             route = "aic_listing"
         elif url.startswith("https://www.artic.edu/"):
             assert _AIC_IMAGE.fullmatch(url), f"unexpected AIC image request {url!r}"
@@ -99,6 +111,7 @@ class FakeApi:
             route = "image"
 
         body = self._next(route)
+        self.last[route] = body
         if route == "image":
             content, content_type = body
             return _Response(content=content, content_type=content_type)
@@ -160,6 +173,14 @@ url_text = mostly(
 
 _maybe = st.none() | awkward_text
 
+# Mostly public domain, as the filtered searches return; otherwise every way a
+# flag can look true without being JSON true.
+_public_domain_flag = mostly(
+    st.just(True),
+    st.sampled_from([False, None, "true", "True", 1, 1.0, [True], {"value": True}]),
+    odds=3,
+)
+
 
 def _sometimes_not_json(bodies: st.SearchStrategy) -> st.SearchStrategy:
     return mostly(bodies, st.just(_NOT_JSON), odds=11)
@@ -182,6 +203,7 @@ met_object = or_junk(
     damaged(
         {
             "objectID": st.integers(min_value=0, max_value=10**6),
+            "isPublicDomain": _public_domain_flag,
             "primaryImage": url_text,
             "title": title_text,
             "artistDisplayName": awkward_text,
@@ -195,6 +217,7 @@ _aic_item = or_junk(
     damaged(
         {
             "id": st.integers(min_value=0, max_value=10**6),
+            "is_public_domain": _public_domain_flag,
             "image_id": st.sampled_from(["abc-123", "2d484387-2509-5e8e-2c43-22f9981972eb"]) | awkward_text,
             "title": title_text,
             "artist_title": _maybe,
@@ -335,6 +358,16 @@ def _run(fetcher, api: FakeApi, source: str, landscapes_only: bool, quality_gate
 
     if art is not None:
         assert_publishable(art, source)
+        # Licensing: the record the Artwork came from said it is public
+        # domain, as JSON true. Its metadata will say CC0-1.0.
+        route = {"met": "met_object", "artic": "aic_listing"}.get(source)
+        if route is not None:
+            record = api.last[route]
+            if route == "aic_listing":
+                assert isinstance(record, dict)
+                record = record["data"][0]
+            assert isinstance(record, dict) and record.get(_PUBLIC_DOMAIN_FIELD[route]) is True, record
+            assert art.to_metadata()["license"] == "CC0-1.0"
         if quality_gate:
             assert fetch._check_quality(art.image_bytes, landscape_orientation=landscapes_only) == (True, "")
 
