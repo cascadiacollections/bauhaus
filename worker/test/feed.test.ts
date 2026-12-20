@@ -12,7 +12,7 @@ import {
   FEED_TITLE,
   type FeedMetadata,
 } from "../src/feed";
-import worker from "../src/index";
+import worker, { parseHttpDate } from "../src/index";
 
 const NOW = Date.parse("2026-10-25T20:00:00Z");
 
@@ -300,6 +300,10 @@ describe("GET /api/feed.atom", () => {
       const res = await worker.fetch(feedRequest({ "If-Modified-Since": value }), env);
       expect(res.status, value).toBe(200);
     }
+  });
+
+  it("reads an RFC 850 timestamp beyond the 50-year cutoff in the previous century", () => {
+    expect(parseHttpDate("Friday, 31-Dec-76 00:00:00 GMT", NOW)).toBe(Date.UTC(1976, 11, 31));
   });
 
   it("accepts all three HTTP-date formats in If-Modified-Since", async () => {
