@@ -859,8 +859,11 @@ export function parseHttpDate(value: string, nowMs: number = Date.now()): number
     year = Number(m[3]);
   } else if ((m = RFC850_DATE.exec(value))) {
     [, day, month, , hh, mm, ss] = m;
-    year = 2000 + Number(m[3]);
-    if (year > new Date(nowMs).getUTCFullYear() + 50) year -= 100;
+    const cutoff = new Date(nowMs);
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50);
+    year = Math.floor(cutoff.getUTCFullYear() / 100) * 100 + Number(m[3]);
+    const candidate = Date.UTC(year, MONTHS.indexOf(month), Number(day), Number(hh), Number(mm), Number(ss));
+    if (candidate > cutoff.getTime()) year -= 100;
   } else if ((m = ASCTIME_DATE.exec(value))) {
     [, month, day, hh, mm, ss] = m;
     year = Number(m[6]);
