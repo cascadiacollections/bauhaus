@@ -31,7 +31,7 @@ import {
  * Bumped whenever the rendered markup changes, so the page ETag (computed from
  * the date list alone, before any metadata is read) changes with it.
  */
-export const PAGE_VERSION = "1";
+export const PAGE_VERSION = "2";
 
 /** Display names for the SPDX ids the pipeline writes. Others are shown as they are. */
 const LICENSE_NAMES: Record<string, string> = {

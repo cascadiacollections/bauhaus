@@ -22,7 +22,7 @@ export const FEED_ENTRY_LIMIT = 30;
  * from the date list alone, before any metadata is read) changes with it and
  * readers re-fetch instead of keeping the old rendering forever.
  */
-export const FEED_VERSION = "1";
+export const FEED_VERSION = "2";
 
 /** Short and identifiable in a reader's sidebar; free of & < > on purpose. */
 export const FEED_TITLE = "Bauhaus — daily stylized art";
@@ -165,13 +165,17 @@ function entrySummary(entry: FeedEntryInput): string {
   return `${text}.`;
 }
 
-/** The stylized image's pixel size from the metadata's variants, when it is recorded as integers. */
+function isPositivePixelCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/** The stylized image's pixel size, when both dimensions are positive integers. */
 export function stylizedSize(meta: FeedMetadata): { width: number; height: number } | null {
   const stylized = Array.isArray(meta.variants)
     ? meta.variants.find((v) => typeof v === "object" && v !== null && v.type === "stylized")
     : undefined;
-  return stylized && Number.isInteger(stylized.width) && Number.isInteger(stylized.height)
-    ? { width: stylized.width!, height: stylized.height! }
+  return stylized && isPositivePixelCount(stylized.width) && isPositivePixelCount(stylized.height)
+    ? { width: stylized.width, height: stylized.height }
     : null;
 }
 
