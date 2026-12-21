@@ -55,6 +55,14 @@ describe("feed over malformed metadata", () => {
     expect(content).toContain('width="640" height="480"');
   });
 
+  it.each([[0, 480], [640, -1]])("omits image dimensions when the size is %i by %i", async (width, height) => {
+    const res = await feedWith(JSON.stringify({ variants: [{ type: "stylized", width, height }] }));
+    const content = text((await entries(res)).get(`${ORIGIN}/api/${D}`)!, "content");
+    expect(content).toContain("<img ");
+    expect(content).not.toContain(' width="');
+    expect(content).not.toContain(' height="');
+  });
+
   it.each([
     ["truncated JSON", '{"title": "Water Li'],
     ["an empty file", ""],
