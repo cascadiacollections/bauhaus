@@ -261,6 +261,25 @@ describe("GET /api/feed.atom", () => {
     expect(body).toContain("/api/2026-10-23</id>");
   });
 
+  it("matches GET on HEAD and If-Modified-Since when the newest listed date lacks metadata", async () => {
+    const { env } = feedEnv(metasFor(["2026-10-23"]), [dateKey("2026-10-24")]);
+    const full = await worker.fetch(feedRequest(), env);
+    expect(full.status).toBe(200);
+    const lastModified = full.headers.get("Last-Modified")!;
+    expect(lastModified).toBe("Fri, 23 Oct 2026 04:09:21 GMT");
+
+    const head = await worker.fetch(feedRequest({}, "HEAD"), env);
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    for (const h of ["Content-Type", "Cache-Control", "ETag", "Last-Modified", "Access-Control-Allow-Origin"]) {
+      expect(head.headers.get(h), h).toBe(full.headers.get(h));
+    }
+
+    const ims = await worker.fetch(feedRequest({ "If-Modified-Since": lastModified }), env);
+    expect(ims.status).toBe(304);
+    expect(ims.headers.get("Last-Modified")).toBe(lastModified);
+  });
+
   it("returns 304 for a matching If-None-Match without reading metadata", async () => {
     const { env, get } = feedEnv(metasFor(["2026-10-23", "2026-10-24"]));
     const etag = (await worker.fetch(feedRequest(), env)).headers.get("ETag")!;
