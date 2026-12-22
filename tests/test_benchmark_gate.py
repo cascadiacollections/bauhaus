@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 def test_benchmark_gate_passes_when_within_threshold(tmp_path):
     metrics = tmp_path / "metrics.json"
@@ -50,6 +52,32 @@ def test_benchmark_gate_fails_when_threshold_exceeded(tmp_path):
 
     assert exit_code.returncode == 1
     assert "Benchmark gate failed:" in exit_code.stderr
+
+
+@pytest.mark.parametrize("payload", [
+    {"timings_sec": {"style_transfer": 0.8}},
+    {"total_sec": 2.5, "timings_sec": {}},
+    {"total_sec": float("nan"), "timings_sec": {"style_transfer": 0.8}},
+    {"total_sec": 2.5, "timings_sec": {"style_transfer": -1.0}},
+])
+def test_benchmark_gate_rejects_invalid_timings(tmp_path, payload):
+    metrics = tmp_path / "metrics.json"
+    metrics.write_text(json.dumps(payload), encoding="utf-8")
+
+    script = Path(__file__).resolve().parents[1] / "src" / "benchmark_gate.py"
+    result = subprocess.run([
+        sys.executable,
+        str(script),
+        "--metrics",
+        str(metrics),
+        "--max-total",
+        "3.0",
+        "--max-style-transfer",
+        "1.0",
+    ], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 1
+    assert "Invalid benchmark metrics:" in result.stderr
 
 
 def test_benchmark_gate_reports_missing_file(tmp_path):
