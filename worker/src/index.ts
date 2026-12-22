@@ -646,7 +646,9 @@ const ARCHIVE_MAX_LIST_CALLS = 25;
  */
 export function dateFromMetadataKey(key: string): string | null {
   const match = key.match(/^metadata\/(\d{4})\/(\d{2})\/(\d{2})\.json$/);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
+  if (!match) return null;
+  const date = `${match[1]}-${match[2]}-${match[3]}`;
+  return isCalendarDate(date) ? date : null;
 }
 
 export interface ArchiveQuery {
