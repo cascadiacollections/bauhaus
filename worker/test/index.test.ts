@@ -697,6 +697,57 @@ describe("ETag and conditional requests", () => {
     const res = await worker.fetch(req, { BUCKET: emptyBucket, WEB_VITALS: makeAnalyticsDataset(), WEB_ERRORS: makeAnalyticsDataset(), ALLOWED_ORIGINS: "" });
     expect(res.status).toBe(404);
   });
+
+  it("handles If-None-Match when an object has no httpEtag or an empty httpEtag", async () => {
+    const noEtagObjects: Record<string, R2ObjectBody> = {
+      [`metadata/${DATE_PATH}.json`]: fakeR2Body({ title: "no-etag" }, "application/json", undefined),
+      [`manifests/${DATE_PATH}.json`]: fakeR2Body({ variants: [] }, "application/json", ""),
+    };
+    const customBucket = {
+      get: vi.fn(async (key: string) => noEtagObjects[key] ?? null),
+      list: listDaysOf(() => Object.keys(noEtagObjects)),
+      head: vi.fn(async (key: string) => {
+        const obj = noEtagObjects[key];
+        if (!obj) return null;
+        return { key, httpEtag: obj.httpEtag, httpMetadata: {} } as unknown as R2Object;
+      }),
+    } as unknown as R2Bucket;
+    const customEnv = {
+      BUCKET: customBucket,
+      WEB_VITALS: makeAnalyticsDataset(),
+      WEB_ERRORS: makeAnalyticsDataset(),
+      ALLOWED_ORIGINS: "",
+    };
+
+    // Specific tag against undefined httpEtag must return 200, not crash with 503.
+    const miss = await worker.fetch(
+      new Request(`https://example.com/api/${DATE}.json`, {
+        headers: { "If-None-Match": '"other"' },
+      }),
+      customEnv,
+    );
+    expect(miss.status).toBe(200);
+    expect(miss.headers.get("ETag")).toBeNull();
+
+    // Wildcard against undefined httpEtag returns 304 without emitting "ETag: undefined".
+    const wildcard = await worker.fetch(
+      new Request(`https://example.com/api/${DATE}.json`, {
+        headers: { "If-None-Match": "*" },
+      }),
+      customEnv,
+    );
+    expect(wildcard.status).toBe(304);
+    expect(wildcard.headers.get("ETag")).toBeNull();
+
+    // Malformed empty/weak tag must not match an empty httpEtag.
+    const emptyEtag = await worker.fetch(
+      new Request(`https://example.com/api/${DATE}.manifest.json`, {
+        headers: { "If-None-Match": "W/" },
+      }),
+      customEnv,
+    );
+    expect(emptyEtag.status).toBe(200);
+  });
 });
 
 // ---------------------------------------------------------------------------

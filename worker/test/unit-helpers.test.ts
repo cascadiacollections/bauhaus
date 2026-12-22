@@ -290,6 +290,32 @@ describe("health endpoint", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
   });
+
+  it("returns no body on HEAD for healthy and unhealthy responses", async () => {
+    at("12:00:00");
+    const ok = await worker.fetch(
+      new Request("https://x/api/health", { method: "HEAD" }),
+      bucketWithLatest(TODAY),
+    );
+    expect(ok.status).toBe(200);
+    expect(ok.body).toBeNull();
+    expect(ok.headers.get("Content-Type")).toBe("application/json");
+    expect(ok.headers.get("Cache-Control")).toBe("no-store");
+
+    const missing = await worker.fetch(
+      new Request("https://x/api/health", { method: "HEAD" }),
+      envWith({ get: async () => null, head: async () => null }),
+    );
+    expect(missing.status).toBe(503);
+    expect(missing.body).toBeNull();
+  });
+
+  it("rejects impossible calendar dates in latest.json instead of rolling them over", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-03-02T12:00:00Z"), toFake: ["Date"] });
+    const res = await health("2026-02-30");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ status: "stale", date: "2026-02-30", stale_days: null });
+  });
 });
 
 describe("metadata signature route", () => {
