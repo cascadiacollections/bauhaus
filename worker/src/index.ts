@@ -1038,10 +1038,14 @@ async function servePage(request: Request, bucket: R2Bucket, url: URL, isHead: b
   const etag = await pageEtag(date, position, origin);
   const cached = { "Cache-Control": PAGE_CACHE, ETag: etag };
   const ifNoneMatch = request.headers.get("If-None-Match");
-  if (ifNoneMatch !== null && etagMatches(ifNoneMatch, etag)) {
-    return new Response(null, { status: 304, headers: { ...cached, ...corsHeaders() } });
+  if (isHead || ifNoneMatch !== null) {
+    const head = await bucket.head(`metadata/${datePath(date)}.json`);
+    if (!head) return html(404, renderMissingPage(date, position, "missing"));
+    if (ifNoneMatch !== null && etagMatches(ifNoneMatch, etag)) {
+      return new Response(null, { status: 304, headers: { ...cached, ...corsHeaders() } });
+    }
+    if (isHead) return html(200, "", cached);
   }
-  if (isHead) return html(200, "", cached);
 
   // Same tolerance as the feed: unparseable bytes render as a day with no
   // details, a failed read is a 503.

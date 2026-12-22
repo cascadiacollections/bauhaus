@@ -381,6 +381,32 @@ describe("GET /", () => {
     }
   });
 
+  it("matches GET 404 on HEAD and If-None-Match when a listed day lacks metadata", async () => {
+    const partial = await publish([
+      { date: OLDEST, dates: [OLDEST], assets: { "metadata.json": "{}" } },
+      { date: PREV, dates: [OLDEST, PREV], assets: { "stylized.jpg": "s" } },
+      { date: NEWEST, dates: DATES, assets: { "metadata.json": "{}" } },
+    ]);
+    serve(partial);
+
+    const full = await get(`/?date=${PREV}`);
+    expect(full.status).toBe(404);
+    expect(full.headers.get("Cache-Control")).toBe("no-store");
+    expect(full.headers.get("ETag")).toBeNull();
+
+    const head = await get(`/?date=${PREV}`, { method: "HEAD" });
+    expect(head.status).toBe(404);
+    expect(await head.text()).toBe("");
+    for (const name of ["Content-Type", "Cache-Control", "ETag", "Content-Security-Policy"]) {
+      expect(head.headers.get(name), name).toBe(full.headers.get(name));
+    }
+
+    const conditional = await get(`/?date=${PREV}`, { headers: { "If-None-Match": "*" } });
+    expect(conditional.status).toBe(404);
+    expect(conditional.headers.get("Cache-Control")).toBe("no-store");
+    expect(conditional.headers.get("ETag")).toBeNull();
+  });
+
   it("renders a day whose metadata does not parse", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await serveArchive("{not json");
