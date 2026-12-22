@@ -217,6 +217,23 @@ describe("negotiateFormat", () => {
     expect(negotiateFormat(req, new URL(req.url))).toBe("webp");
   });
 
+  it("does not select a format rejected with an RFC 9110 trailing-dot q=0.", () => {
+    const req = makeRequest("/api/2025-01-01", {
+      accept: "image/avif;q=0., image/webp;q=0.5",
+    });
+    expect(negotiateFormat(req, new URL(req.url))).toBe("webp");
+
+    const onlyRejected = makeRequest("/api/2025-01-01", {
+      accept: "image/avif;q=0.",
+    });
+    expect(negotiateFormat(onlyRejected, new URL(onlyRejected.url))).toBe("jpeg");
+
+    const trailingDotOne = makeRequest("/api/2025-01-01", {
+      accept: "image/avif;q=0.5, image/webp;q=1.",
+    });
+    expect(negotiateFormat(trailingDotOne, new URL(trailingDotOne.url))).toBe("webp");
+  });
+
   it("prefers the format with the higher q, not the one named first in our list", () => {
     const req = makeRequest("/api/2025-01-01", {
       accept: "image/avif;q=0.5, image/jpeg;q=1",
