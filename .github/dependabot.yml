@@ -28,7 +28,7 @@ updates:
       python:
         patterns: ["*"]
   # The Dockerfile's base image and its pinned uv image.
-  # The uv image is digest-pinned and should keep moving inside 0.13.
+  # The uv image is digest-pinned and should keep moving inside 0.14.
   # The python base image must not: 3.14-slim -> 3.15-slim is a semver-minor
   # bump, and it is what #213 merged. That image is the production interpreter
   # (UV_PYTHON_PREFERENCE=only-system), and h5py 3.16 has no cp315 wheel, so

@@ -10,8 +10,8 @@
 FROM python:3.14-slim
 
 # uv pinned by tag and digest (Dependabot's docker ecosystem bumps both); the
-# same 0.13 line as CI and pyproject.toml's required-version.
-COPY --from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af /uv /uvx /bin/
+# same 0.14 line as CI and pyproject.toml's required-version.
+COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /uvx /bin/
 
 # Deliberately NOT setting UV_LINK_MODE=copy. The dependency set is ~5 GB of
 # CUDA wheels, and copy mode duplicates every byte of it from the uv cache into
