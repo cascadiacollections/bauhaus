@@ -545,8 +545,8 @@ describe("fuzz: telemetry ingestion", () => {
     );
   });
 
-  it("the origin allowlist never contains an empty or padded entry", () => {
-    fc.assert(
+  it("the origin allowlist never contains an empty or padded entry", async () => {
+    await fc.assert(
       fc.property(fc.array(fc.oneof(fc.constantFrom("", " ", ",", "https://a.example"), fc.string({ maxLength: 12 })), { maxLength: 5 }), (parts) => {
         const origins = getAllowedOrigins({ ALLOWED_ORIGINS: parts.join(",") } as Parameters<typeof getAllowedOrigins>[0]);
         // A request with no Origin header is looked up as "", so an empty
@@ -562,8 +562,8 @@ describe("fuzz: telemetry ingestion", () => {
 });
 
 describe("fuzz: request parsing helpers", () => {
-  it("negotiateFormat only picks a format the client named, and ?format= always wins", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(
+  it("negotiateFormat only picks a format the client named, and ?format= always wins", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
       fc.property(accept, fc.option(queryValue, { nil: undefined }), (acceptValue, format) => {
         const url = new URL("https://bauhaus.example/api/today");
         if (format !== undefined) url.searchParams.set("format", format);
@@ -591,8 +591,8 @@ describe("fuzz: request parsing helpers", () => {
     );
   });
 
-  it("parseArchiveQuery accepts only a limit of 1-1000 and a before that is a real YYYY-MM-DD day", () => {
-    fc.assert(
+  it("parseArchiveQuery accepts only a limit of 1-1000 and a before that is a real YYYY-MM-DD day", async () => {
+    await fc.assert(
       fc.property(fc.option(queryValue, { nil: undefined }), fc.option(queryValue, { nil: undefined }), (limit, before) => {
         const url = new URL("https://bauhaus.example/api/archive");
         if (limit !== undefined) url.searchParams.set("limit", limit);
@@ -620,9 +620,9 @@ describe("fuzz: request parsing helpers", () => {
     );
   });
 
-  it("following next links walks the whole archive once, newest first", () => {
+  it("following next links walks the whole archive once, newest first", async () => {
     const day = fc.integer({ min: 0, max: 20000 }).map((n) => new Date(n * 86_400_000).toISOString().slice(0, 10));
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.uniqueArray(day, { maxLength: 60 }),
         fc.integer({ min: 1, max: 70 }),
@@ -654,15 +654,15 @@ describe("fuzz: request parsing helpers", () => {
     );
   });
 
-  it("parseHttpDate reads back exactly what toUTCString writes, and nothing Date.parse merely tolerates", () => {
+  it("parseHttpDate reads back exactly what toUTCString writes, and nothing Date.parse merely tolerates", async () => {
     const instant = fc.integer({ min: Date.UTC(1970, 0, 1), max: Date.UTC(9999, 11, 31, 23, 59, 59) });
-    fc.assert(
+    await fc.assert(
       fc.property(instant, (ms) => {
         const seconds = Math.floor(ms / 1000) * 1000;
         expect(parseHttpDate(new Date(ms).toUTCString())).toBe(seconds);
       }),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(fc.oneof(headerText, fc.date({ noInvalidDate: true }).map((d) => d.toISOString())), (value) => {
         const parsed = parseHttpDate(value);
         if (parsed === null) return;
@@ -673,12 +673,12 @@ describe("fuzz: request parsing helpers", () => {
     );
   });
 
-  it("strippedVariantEtag is a strong validator distinct from, and unique to, its baseline", () => {
+  it("strippedVariantEtag is a strong validator distinct from, and unique to, its baseline", async () => {
     const etag = fc.oneof(
       fc.string({ unit: fc.constantFrom(..."0123456789abcdef"), minLength: 1, maxLength: 64 }).map((hex) => `"${hex}"`),
       fc.string({ unit: fc.constantFrom(..."0123456789abcdef"), minLength: 1, maxLength: 64 }).map((hex) => `W/"${hex}"`),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(etag, etag, (a, b) => {
         const stripped = strippedVariantEtag(a);
         expect(stripped).toMatch(/^"strip-[0-9a-f]+"$/);

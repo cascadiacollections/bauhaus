@@ -59,8 +59,8 @@ describe("fuzz: feed over any metadata JSON", () => {
     { weight: 1, arbitrary: fc.dictionary(fc.string({ maxLength: 8 }), fc.jsonValue({ maxDepth: 2 }), { maxKeys: 4 }) },
   );
 
-  it("renders a well-formed entry for any metadata object", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(
+  it("renders a well-formed entry for any metadata object", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
       fc.property(metadata, (meta) => {
         const entry = { date: D, meta } as unknown as FeedEntryInput;
         const feed = parseXml(buildAtomFeed([entry], ORIGIN, Date.parse(`${D}T12:00:00Z`)));
