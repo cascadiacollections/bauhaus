@@ -349,6 +349,13 @@ def _parse_cli_bool(value: str | None) -> bool:
     return value.strip().lower() not in {"0", "false", "no", "off", ""}
 
 
+def _parse_alpha(value: str) -> float:
+    alpha = float(value)
+    if not 0.0 <= alpha <= 1.0:
+        raise argparse.ArgumentTypeError("expected a number between 0 and 1")
+    return alpha
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser with backwards-compatible boolean flags."""
     parser = argparse.ArgumentParser(description="Generate daily stylized artwork")
@@ -369,15 +376,15 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Exit 0 without generating when the date is already "
                                 "published, instead of failing. For scheduled runs, "
                                 "where an existing date is a no-op rather than a fault.")
-    parser.add_argument("--alpha", type=float, default=0.8,
+    parser.add_argument("--alpha", type=_parse_alpha, default=0.8,
                         help="Style strength 0.0-1.0 (default: 0.8)")
     parser.add_argument("--alpha-mode", default="uniform",
                         choices=["uniform", "gradient", "luminance"],
                         help="Alpha blending mode (default: uniform)")
-    parser.add_argument("--fg-alpha", type=float, default=0.5,
-                        help="Foreground / bottom / dark region alpha (default: 0.5)")
-    parser.add_argument("--bg-alpha", type=float, default=0.9,
-                        help="Background / top / bright region alpha (default: 0.9)")
+    parser.add_argument("--fg-alpha", type=_parse_alpha, default=0.5,
+                        help="Foreground / bottom / dark region alpha 0.0-1.0 (default: 0.5)")
+    parser.add_argument("--bg-alpha", type=_parse_alpha, default=0.9,
+                        help="Background / top / bright region alpha 0.0-1.0 (default: 0.9)")
     parser.add_argument("--any-subject", action="store_true",
                         help="Disable landscape filter, allow any subject")
     parser.add_argument("--skip-quality-check", action="store_true",

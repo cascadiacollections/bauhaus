@@ -4,6 +4,7 @@ import os
 from io import BytesIO
 from unittest.mock import patch
 
+import pytest
 from PIL import Image
 from PIL.ExifTags import IFD
 
@@ -73,6 +74,23 @@ class TestVariantsCLIArg:
         parser = build_parser()
         args = parser.parse_args(["--no-variants"])
         assert args.variants is False
+
+
+class TestAlphaCLIArgs:
+    @pytest.mark.parametrize("flag", ["--alpha", "--fg-alpha", "--bg-alpha"])
+    @pytest.mark.parametrize("value", ["nan", "inf", "-inf", "-0.01", "1.01"])
+    def test_rejects_nonfinite_and_out_of_range_values(self, flag, value, capsys):
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args([f"{flag}={value}"])
+        assert exc.value.code == 2
+        assert f"argument {flag}:" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("value", ["0", "0.25", "1"])
+    def test_accepts_in_range_values(self, value):
+        args = build_parser().parse_args([
+            f"--alpha={value}", f"--fg-alpha={value}", f"--bg-alpha={value}",
+        ])
+        assert args.alpha == args.fg_alpha == args.bg_alpha == float(value)
 
 
 class TestMaxSizeCLIArg:
