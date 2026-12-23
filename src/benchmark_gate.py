@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from math import isfinite
 from pathlib import Path
 
 
@@ -19,9 +20,16 @@ def main() -> int:
         print(f"Metrics file not found: {metrics_path}", file=sys.stderr)
         return 1
 
-    payload = json.loads(metrics_path.read_text(encoding="utf-8"))
-    total = float(payload.get("total_sec", 0.0))
-    style_transfer = float(payload.get("timings_sec", {}).get("style_transfer", 0.0))
+    try:
+        payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+        total = float(payload["total_sec"])
+        style_transfer = float(payload["timings_sec"]["style_transfer"])
+        for name, duration in (("total_sec", total), ("timings_sec.style_transfer", style_transfer)):
+            if not isfinite(duration) or duration < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+    except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+        print(f"Invalid benchmark metrics: {exc}", file=sys.stderr)
+        return 1
 
     print(f"Benchmark metrics: total_sec={total:.3f}, style_transfer_sec={style_transfer:.3f}")
 
