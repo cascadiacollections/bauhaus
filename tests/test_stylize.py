@@ -115,6 +115,17 @@ class TestLuminanceAlphaMask:
         # Result: dark_alpha + (bright_alpha - dark_alpha) * 0.5 = 0.5
         assert torch.allclose(mask, torch.tensor(0.5), atol=1e-5)
 
+    def test_weights_follow_input_device_not_default_device(self):
+        content = torch.zeros(1, 3, 2, 1, device="cpu")
+        content[:, :, 1, :] = 1.0
+        expected = torch.tensor([0.2, 0.8], device="cpu").view(1, 1, 2, 1)
+
+        # Use a different default device without requiring an accelerator.
+        with torch.device("meta"):
+            mask = luminance_alpha_mask(content, bright_alpha=0.8, dark_alpha=0.2)
+
+        torch.testing.assert_close(mask, expected)
+
     def test_feature_size_downsamples(self):
         t = torch.rand(1, 3, 128, 128)
         mask = luminance_alpha_mask(t, feature_size=(16, 16))
