@@ -298,10 +298,10 @@ async function send(req: Request): Promise<Seen> {
   for (const requested of upstream.requested) expect(requested, label).toMatch(UPSTREAM_URL);
   expect(upstream.requested.length, label).toBeLessThanOrEqual(2 * DATES.length + 2);
 
-  // Errors and /api/health are exempt for HEAD: they hand the runtime the
+  // Error responses are exempt for HEAD: they hand the runtime the
   // same JSON body a GET gets, and the runtime drops the content of any HEAD
   // response.
-  const bodilessHead = req.method === "HEAD" && res.status < 400 && url.pathname !== "/api/health";
+  const bodilessHead = req.method === "HEAD" && res.status < 400;
   if (bodilessHead || res.status === 204 || res.status === 304) {
     expect(bytes.byteLength, label).toBe(0);
   }

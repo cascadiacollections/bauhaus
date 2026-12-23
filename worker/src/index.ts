@@ -582,9 +582,11 @@ function normalizeEtag(etag: string): string {
   return value;
 }
 
-function etagMatches(ifNoneMatch: string, httpEtag: string): boolean {
-  if (ifNoneMatch === "*") return true;
+function etagMatches(ifNoneMatch: string, httpEtag: string | undefined): boolean {
+  if (ifNoneMatch.trim() === "*") return true;
+  if (!httpEtag) return false;
   const target = normalizeEtag(httpEtag);
+  if (!target) return false;
   return ifNoneMatch
     .split(",")
     .some((e) => normalizeEtag(e) === target);
@@ -1038,10 +1040,14 @@ async function servePage(request: Request, bucket: R2Bucket, url: URL, isHead: b
   const etag = await pageEtag(date, position, origin);
   const cached = { "Cache-Control": PAGE_CACHE, ETag: etag };
   const ifNoneMatch = request.headers.get("If-None-Match");
-  if (ifNoneMatch !== null && etagMatches(ifNoneMatch, etag)) {
-    return new Response(null, { status: 304, headers: { ...cached, ...corsHeaders() } });
+  if (isHead || ifNoneMatch !== null) {
+    const head = await bucket.head(`metadata/${datePath(date)}.json`);
+    if (!head) return html(404, renderMissingPage(date, position, "missing"));
+    if (ifNoneMatch !== null && etagMatches(ifNoneMatch, etag)) {
+      return new Response(null, { status: 304, headers: { ...cached, ...corsHeaders() } });
+    }
+    if (isHead) return html(200, "", cached);
   }
-  if (isHead) return html(200, "", cached);
 
   // Same tolerance as the feed: unparseable bytes render as a day with no
   // details, a failed read is a 503.
@@ -1112,7 +1118,7 @@ function jsonResponse(obj: R2ObjectBody, today = false): Response {
   return new Response(obj.body, { headers });
 }
 
-function notModified(etag: string, cacheControl: string, negotiated: boolean): Response {
+function notModified(etag: string | undefined, cacheControl: string, negotiated: boolean): Response {
   // A 304 that omits Cache-Control and Vary invites caches to fall back to
   // their own heuristics for how long the stored copy stays fresh, and to
   // ignore that images are content-negotiated on Accept. Both must match what
@@ -1120,10 +1126,10 @@ function notModified(etag: string, cacheControl: string, negotiated: boolean): R
   // stored response, so a Vary the 200 lacked split the JSON routes' cache
   // entries by Accept.
   const headers: Record<string, string> = {
-    "ETag": etag,
     "Cache-Control": cacheControl,
     ...corsHeaders(),
   };
+  if (etag) headers["ETag"] = etag;
   if (negotiated) headers["Vary"] = "Accept";
   return new Response(null, { status: 304, headers });
 }
@@ -1321,7 +1327,7 @@ export default {
  * "ok" means today's artwork is published, or it is still before
  * HEALTH_GRACE_HOUR_UTC and yesterday's is the newest there can be.
  */
-async function serveHealth(bucket: R2Bucket): Promise<Response> {
+async function serveHealth(bucket: R2Bucket, isHead = false): Promise<Response> {
   let today: string;
   try {
     today = await getToday(bucket);
@@ -1329,12 +1335,14 @@ async function serveHealth(bucket: R2Bucket): Promise<Response> {
     // Never published, or R2 is down — either way this probe must report
     // unhealthy rather than the 404 the generic handler would produce.
     const reason = err instanceof NoLatestError ? "no artwork published" : "storage unavailable";
-    return new Response(JSON.stringify({ status: "unhealthy", error: reason }), {
+    return new Response(isHead ? null : JSON.stringify({ status: "unhealthy", error: reason }), {
       status: 503,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders() },
     });
   }
-  const publishedMs = Date.parse(`${today}T00:00:00Z`);
+  const publishedMs = typeof today === "string" && isCalendarDate(today)
+    ? Date.parse(`${today}T00:00:00Z`)
+    : NaN;
   const staleDays = Number.isNaN(publishedMs)
     ? null
     : Math.floor((Date.now() - publishedMs) / 86_400_000);
@@ -1347,7 +1355,7 @@ async function serveHealth(bucket: R2Bucket): Promise<Response> {
     (staleDays <= 0 ||
       (staleDays === 1 && new Date().getUTCHours() < HEALTH_GRACE_HOUR_UTC));
   return new Response(
-    JSON.stringify({ status: healthy ? "ok" : "stale", date: today, stale_days: staleDays }),
+    isHead ? null : JSON.stringify({ status: healthy ? "ok" : "stale", date: today, stale_days: staleDays }),
     {
       status: healthy ? 200 : 503,
       headers: {
@@ -1386,7 +1394,7 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     const bucket = storageFor(env, ctx);
 
     if (path === "/api/health") {
-      return serveHealth(bucket);
+      return serveHealth(bucket, isHead);
     }
 
     // GET|HEAD /api/archive → the dates that have published artwork
