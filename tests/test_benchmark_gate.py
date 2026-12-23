@@ -55,6 +55,8 @@ def test_benchmark_gate_fails_when_threshold_exceeded(tmp_path):
 
 
 @pytest.mark.parametrize("payload", [
+    {"total_sec": False, "timings_sec": {"style_transfer": 0.8}},
+    {"total_sec": 2.5, "timings_sec": {"style_transfer": True}},
     {"timings_sec": {"style_transfer": 0.8}},
     {"total_sec": 2.5, "timings_sec": {}},
     {"total_sec": float("nan"), "timings_sec": {"style_transfer": 0.8}},
