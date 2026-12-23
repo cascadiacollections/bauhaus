@@ -149,7 +149,7 @@ def luminance_alpha_mask(
     encoder feature maps.
     """
     # BT.601 luminance
-    weights = torch.tensor([0.299, 0.587, 0.114]).view(1, 3, 1, 1)
+    weights = torch.tensor([0.299, 0.587, 0.114], device=content_tensor.device).view(1, 3, 1, 1)
     lum = (content_tensor * weights).sum(dim=1, keepdim=True)  # 1×1×H×W
 
     if feature_size is not None:
