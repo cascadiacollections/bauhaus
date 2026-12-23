@@ -35,7 +35,7 @@ dev = [
 # A range, not an exact pin: Dependabot runs its own uv and refuses to update
 # anything when required-version excludes it. CI and the Dockerfile pin the
 # exact version.
-required-version = ">=0.13.13,<0.14"
+required-version = ">=0.13.13,<0.15"
 # torch depends on setuptools with no upper or lower bound, which let the
 # resolver settle on 81.0.0 (PYSEC-2026-3447). Constrain it forward without
 # making setuptools a direct dependency.
