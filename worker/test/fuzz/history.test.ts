@@ -43,8 +43,8 @@ const recordedDate = (now: Date) =>
   );
 
 describe("fuzz: history helpers", () => {
-  it("datesToRecord is the run of days after `after`, ending today, at most `days` long", () => {
-    fc.assert(
+  it("datesToRecord is the run of days after `after`, ending today, at most `days` long", async () => {
+    await fc.assert(
       fc.property(
         instant.chain((now) => fc.tuple(fc.constant(now), recordedDate(now))),
         fc.integer({ min: 1, max: 40 }),
@@ -65,8 +65,8 @@ describe("fuzz: history helpers", () => {
     );
   });
 
-  it("recordedThrough reads back the date a commit message was written with, and nothing else", () => {
-    fc.assert(
+  it("recordedThrough reads back the date a commit message was written with, and nothing else", async () => {
+    await fc.assert(
       fc.property(instant, fc.string({ maxLength: 20 }), (when, extra) => {
         const day = isoDay(when.getTime());
         expect(recordedThrough(`Record history through ${day}`)).toBe(day);
@@ -78,8 +78,8 @@ describe("fuzz: history helpers", () => {
     expect(recordedThrough(undefined)).toBeNull();
   });
 
-  it("historyMessage round-trips through recordedThrough and pendingDates", () => {
-    fc.assert(
+  it("historyMessage round-trips through recordedThrough and pendingDates", async () => {
+    await fc.assert(
       fc.property(instant, fc.array(instant, { maxLength: 5 }), fc.string({ maxLength: 30 }), (when, others, noise) => {
         const through = isoDay(when.getTime());
         const pending = others.map((d) => isoDay(d.getTime()));
@@ -94,8 +94,8 @@ describe("fuzz: history helpers", () => {
     expect(pendingDates(undefined)).toEqual([]);
   });
 
-  it("historyDays is a positive integer or a described error", () => {
-    fc.assert(
+  it("historyDays is a positive integer or a described error", async () => {
+    await fc.assert(
       fc.property(
         fc.option(fc.oneof(fc.constantFrom("7", "1", "0", "-1", "1.5", "", " ", "abc", "7 days", "0x10", "1e2", "Infinity", "NaN"), fc.string({ maxLength: 6 })), { nil: undefined }),
         (value) => {
@@ -113,8 +113,8 @@ describe("fuzz: history helpers", () => {
     );
   });
 
-  it("historyPaths names objects storage can serve and paths a commit accepts", () => {
-    fc.assert(
+  it("historyPaths names objects storage can serve and paths a commit accepts", async () => {
+    await fc.assert(
       fc.property(instant, (when) => {
         const day = isoDay(when.getTime());
         const paths = historyPaths(day);

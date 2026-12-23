@@ -13,7 +13,7 @@
  * counterexample as an ordinary test next to the property that found it.
  */
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 // The worker's tsconfig only loads @cloudflare/workers-types; the tests run in
 // Node, where this exists.
