@@ -14,6 +14,8 @@
  * Everything here is pure; the route in index.ts does the R2 reads.
  */
 
+import { isCalendarDate } from "./storage";
+
 /** Entries in the feed. ~2 KB each, so far below the 1 MB readers tolerate. */
 export const FEED_ENTRY_LIMIT = 30;
 
@@ -22,7 +24,7 @@ export const FEED_ENTRY_LIMIT = 30;
  * from the date list alone, before any metadata is read) changes with it and
  * readers re-fetch instead of keeping the old rendering forever.
  */
-export const FEED_VERSION = "2";
+export const FEED_VERSION = "3";
 
 /** Short and identifiable in a reader's sidebar; free of & < > on purpose. */
 export const FEED_TITLE = "Bauhaus — daily stylized art";
@@ -136,6 +138,9 @@ export function entryTimestamp(entry: FeedEntryInput, nowMs: number): number {
   // Strings only: Date.parse converts its argument, and a JSON object such as
   // {"toString": null} cannot be converted, so it threw.
   const raw: unknown = entry.meta.generated_at;
+  // Date.parse can roll an impossible ISO date into the publication window.
+  const datePart = typeof raw === "string" ? /^\d{4}-\d{2}-\d{2}/.exec(raw)?.[0] : undefined;
+  if (datePart && !isCalendarDate(datePart)) return Math.min(midnight, nowMs);
   const generated = typeof raw === "string" ? Date.parse(raw) : NaN;
   if (
     !Number.isNaN(generated) &&
