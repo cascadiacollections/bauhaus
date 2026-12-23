@@ -60,10 +60,13 @@ def sharpness_score(image: Image.Image) -> float:
     keep computation fast and resolution-independent.  Border pixels
     (which produce artifacts from the convolution kernel) are excluded.
     """
+    w, h = image.size
+    if w == 0 or h == 0:
+        return 0.0
+
     img = image.convert("L")
 
     # Down-sample for consistent, fast scoring
-    w, h = img.size
     scale = min(512 / max(w, h), 1.0)
     if scale < 1.0:
         # max(1, ...): a 2000x3 image scales to height 0, and resize() raises.
