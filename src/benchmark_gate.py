@@ -22,8 +22,12 @@ def main() -> int:
 
     try:
         payload = json.loads(metrics_path.read_text(encoding="utf-8"))
-        total = float(payload["total_sec"])
-        style_transfer = float(payload["timings_sec"]["style_transfer"])
+        total = payload["total_sec"]
+        style_transfer = payload["timings_sec"]["style_transfer"]
+        if isinstance(total, bool) or isinstance(style_transfer, bool):
+            raise ValueError("benchmark timings cannot be booleans")
+        total = float(total)
+        style_transfer = float(style_transfer)
         for name, duration in (("total_sec", total), ("timings_sec.style_transfer", style_transfer)):
             if not isfinite(duration) or duration < 0:
                 raise ValueError(f"{name} must be finite and non-negative")
