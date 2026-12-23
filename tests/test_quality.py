@@ -119,9 +119,7 @@ class TestCheckAspectRatio:
         assert check_aspect_ratio(img) is False
 
     def test_extreme_ratio_rejected(self):
-        # 100x1 gives ratio 100, far above MAX_ASPECT_RATIO. Named for what
-        # it tests: PIL cannot construct a zero-height image, so the h == 0
-        # guard in check_aspect_ratio is unreachable from here.
+        # 100x1 gives ratio 100, far above MAX_ASPECT_RATIO.
         img = _solid_image((0, 0, 0), (100, 1))
         assert check_aspect_ratio(img) is False
 
@@ -240,6 +238,13 @@ class TestScoreImage:
     def test_small_image_fails(self):
         img = _sharp_image((200, 200))
         result = score_image(img)
+        assert result["resolution_ok"] is False
+        assert result["pass"] is False
+
+    @pytest.mark.parametrize("size", [(0, 0), (0, 640), (640, 0)])
+    def test_empty_image_fails(self, size):
+        result = score_image(_solid_image((0, 0, 0), size))
+        assert result["sharpness"] == 0.0
         assert result["resolution_ok"] is False
         assert result["pass"] is False
 
