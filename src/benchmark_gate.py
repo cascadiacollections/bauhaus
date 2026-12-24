@@ -7,11 +7,19 @@ from math import isfinite
 from pathlib import Path
 
 
+def parse_threshold(value: str) -> float:
+    threshold = float(value)
+    if not isfinite(threshold) or threshold < 0:
+        raise argparse.ArgumentTypeError("must be finite and non-negative")
+    return threshold
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate bauhaus benchmark metrics thresholds")
     parser.add_argument("--metrics", required=True, help="Path to metrics JSON produced by src/main.py")
-    parser.add_argument("--max-total", type=float, required=True, help="Max allowed total runtime (seconds)")
-    parser.add_argument("--max-style-transfer", type=float, required=True,
+    parser.add_argument("--max-total", type=parse_threshold, required=True,
+                        help="Max allowed total runtime (seconds)")
+    parser.add_argument("--max-style-transfer", type=parse_threshold, required=True,
                         help="Max allowed style transfer runtime (seconds)")
     args = parser.parse_args()
 

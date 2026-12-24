@@ -82,6 +82,31 @@ def test_benchmark_gate_rejects_invalid_timings(tmp_path, payload):
     assert "Invalid benchmark metrics:" in result.stderr
 
 
+@pytest.mark.parametrize("option", ["--max-total", "--max-style-transfer"])
+@pytest.mark.parametrize("threshold", ["nan", "inf", "-1"])
+def test_benchmark_gate_rejects_invalid_thresholds(tmp_path, option, threshold):
+    metrics = tmp_path / "metrics.json"
+    metrics.write_text(json.dumps({
+        "total_sec": 4.0,
+        "timings_sec": {"style_transfer": 1.2},
+    }), encoding="utf-8")
+
+    script = Path(__file__).resolve().parents[1] / "src" / "benchmark_gate.py"
+    limits = {"--max-total": "10.0", "--max-style-transfer": "10.0"}
+    limits[option] = threshold
+    result = subprocess.run([
+        sys.executable,
+        str(script),
+        "--metrics",
+        str(metrics),
+        f"--max-total={limits['--max-total']}",
+        f"--max-style-transfer={limits['--max-style-transfer']}",
+    ], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 2
+    assert f"argument {option}: must be finite and non-negative" in result.stderr
+
+
 def test_benchmark_gate_reports_missing_file(tmp_path):
     missing = tmp_path / "missing.json"
 
