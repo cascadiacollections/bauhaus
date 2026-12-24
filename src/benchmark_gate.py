@@ -39,6 +39,8 @@ def main() -> int:
         for name, duration in (("total_sec", total), ("timings_sec.style_transfer", style_transfer)):
             if not isfinite(duration) or duration < 0:
                 raise ValueError(f"{name} must be finite and non-negative")
+        if style_transfer > total:
+            raise ValueError("timings_sec.style_transfer cannot exceed total_sec")
     except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
         print(f"Invalid benchmark metrics: {exc}", file=sys.stderr)
         return 1

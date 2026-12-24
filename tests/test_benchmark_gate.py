@@ -61,6 +61,7 @@ def test_benchmark_gate_fails_when_threshold_exceeded(tmp_path):
     {"total_sec": 2.5, "timings_sec": {}},
     {"total_sec": float("nan"), "timings_sec": {"style_transfer": 0.8}},
     {"total_sec": 2.5, "timings_sec": {"style_transfer": -1.0}},
+    {"total_sec": 0.5, "timings_sec": {"style_transfer": 0.8}},
 ])
 def test_benchmark_gate_rejects_invalid_timings(tmp_path, payload):
     metrics = tmp_path / "metrics.json"
