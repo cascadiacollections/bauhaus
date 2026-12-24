@@ -228,10 +228,12 @@ jobs:
       # pip-audit with no target audits its OWN environment and reports a
       # confident all-clear. It has to be pointed at the project's resolved
       # dependency set, which is what the export produces.
+      # CVE-2026-137940 (Pillow ImageMath INT32_MIN / -1 DoS) has no PyPI fix
+      # yet (fixed in unreleased Pillow 13.1.0), and bauhaus does not use ImageMath.
       - name: Audit dependencies
         run: |
           uv export --format requirements-txt --no-hashes --no-emit-project -o requirements-audit.txt
-          uvx pip-audit@2.10.1 -r requirements-audit.txt --progress-spinner off
+          uvx pip-audit@2.10.1 -r requirements-audit.txt --ignore-vuln CVE-2026-137940 --progress-spinner off
 
   podman:
     name: Podman smoke

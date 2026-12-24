@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import worker, {
   classifyUA,
+  dateFromMetadataKey,
   getAllowedOrigins,
   hasInvalidFormat,
   isProgressive,
@@ -459,6 +460,54 @@ describe("archive index", () => {
     const res = await worker.fetch(new Request("https://x/api/archive"), env);
 
     expect(await res.json()).toMatchObject({ count: 3, total: 3 });
+  });
+
+  it("ignores metadata keys whose date is not a real calendar day", async () => {
+    expect(dateFromMetadataKey("metadata/2026/02/30.json")).toBeNull();
+    expect(dateFromMetadataKey("metadata/2026/13/45.json")).toBeNull();
+    expect(dateFromMetadataKey("metadata/2024/02/29.json")).toBe("2024-02-29");
+
+    const keys = [
+      "metadata/2026/08/28.json",
+      "metadata/2026/02/30.json",
+      "metadata/2026/13/45.json",
+    ];
+    const bucket = {
+      get: async (key: string) =>
+        key === "metadata/2026/08/28.json"
+          ? ({ json: async () => ({ published_date: "2026-08-28", title: "Valid" }) } as unknown as R2ObjectBody)
+          : null,
+      head: async (key: string) =>
+        key === "metadata/2026/08/28.json"
+          ? ({ httpEtag: '"etag-28"' } as unknown as R2Object)
+          : null,
+      list: async () =>
+        ({
+          objects: keys.map((key) => ({ key })),
+          truncated: false,
+        }) as unknown as R2Objects,
+    };
+    const env = {
+      BUCKET: bucket as unknown as R2Bucket,
+      WEB_VITALS: { writeDataPoint() {} } as unknown as AnalyticsEngineDataset,
+      WEB_ERRORS: { writeDataPoint() {} } as unknown as AnalyticsEngineDataset,
+      ALLOWED_ORIGINS: "",
+    };
+
+    const archive = await worker.fetch(new Request("https://x/api/archive"), env);
+    expect(archive.status).toBe(200);
+    expect(await archive.json()).toEqual({
+      dates: ["2026-08-28"],
+      count: 1,
+      total: 1,
+      oldest: "2026-08-28",
+    });
+
+    const page = await worker.fetch(new Request("https://x/"), env);
+    expect(page.status).toBe(200);
+
+    const feed = await worker.fetch(new Request("https://x/api/feed.atom"), env);
+    expect(feed.status).toBe(200);
   });
 
   it("pages with ?limit and hands back a ?before link", async () => {

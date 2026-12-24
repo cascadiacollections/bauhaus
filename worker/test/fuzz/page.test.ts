@@ -47,8 +47,8 @@ function assertSafeLinks(elements: Element[]): void {
 }
 
 describe("fuzz: day viewer", () => {
-  it("any metadata renders a well-formed page with the template's structure", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(
+  it("any metadata renders a well-formed page with the template's structure", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
       fc.property(
         archiveWithDay.chain(([dates, day]) => fc.tuple(fc.constant(dates), fc.constant(day), metadataFor(day))),
         ([dates, day, meta]) => {
@@ -82,8 +82,8 @@ describe("fuzz: day viewer", () => {
     );
   });
 
-  it("a day anywhere relative to the archive gets a well-formed 404 page with its nearest days", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(
+  it("a day anywhere relative to the archive gets a well-formed 404 page with its nearest days", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
       fc.property(archiveWithAnyDay, ([dates, day]) => {
         const position = archivePosition(dates, day)!;
         const page = parsePage(renderMissingPage(day, position, "missing"));

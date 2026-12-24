@@ -311,24 +311,24 @@ describe("fuzz: stripJpegMetadata", () => {
     expect(rewritten.sort()).toEqual(["baselineExifGpsIcc", "cmykAdobeIptc", "progressiveExifXmp"]);
   });
 
-  it("arbitrary bytes come back untouched or correctly rewritten, never an exception", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(fc.property(fc.uint8Array({ maxLength: 256 }), checkAnyInput));
+  it("arbitrary bytes come back untouched or correctly rewritten, never an exception", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(fc.property(fc.uint8Array({ maxLength: 256 }), checkAnyInput));
   });
 
-  it("marker-shaped garbage after SOI is handled the same way", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(fc.property(markerSoup, checkAnyInput));
+  it("marker-shaped garbage after SOI is handled the same way", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(fc.property(markerSoup, checkAnyInput));
   });
 
-  it("segment streams with lying length fields and missing terminators", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(fc.property(brokenJpeg, checkAnyInput));
+  it("segment streams with lying length fields and missing terminators", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(fc.property(brokenJpeg, checkAnyInput));
   });
 
-  it("mutated real JPEGs", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(fc.property(mutatedSeed, checkAnyInput));
+  it("mutated real JPEGs", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(fc.property(mutatedSeed, checkAnyInput));
   });
 
-  it("a well-formed JPEG loses exactly its APP1/APP13 segments and nothing else", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(
+  it("a well-formed JPEG loses exactly its APP1/APP13 segments and nothing else", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
       fc.property(wellFormedJpeg, ({ input, clean, metadataSegments }) => {
         const out = stripJpegMetadata(input);
         if (metadataSegments === 0) {

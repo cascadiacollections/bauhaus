@@ -84,8 +84,8 @@ function assertHttpUrl(value: string, what: string): void {
 }
 
 describe("fuzz: Atom feed", () => {
-  it("escapeXml output is inert markup that decodes back to the input", () => {
-    fc.assert(
+  it("escapeXml output is inert markup that decodes back to the input", async () => {
+    await fc.assert(
       fc.property(hostileText, (text) => {
         const escaped = escapeXml(text);
         expect(escaped).not.toMatch(/[<>"']/);
@@ -101,8 +101,8 @@ describe("fuzz: Atom feed", () => {
     );
   });
 
-  it("any metadata renders to a well-formed document that says what the metadata said", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(
+  it("any metadata renders to a well-formed document that says what the metadata said", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
       fc.property(
         entries.chain((list) => fc.tuple(fc.constant(list), nowFor(list))),
         ([list, now]) => {
@@ -166,8 +166,8 @@ describe("fuzz: Atom feed", () => {
     );
   });
 
-  it("a document is byte-identical on every rebuild once its entries are in the past", { timeout: FUZZ_TIMEOUT }, () => {
-    fc.assert(
+  it("a document is byte-identical on every rebuild once its entries are in the past", { timeout: FUZZ_TIMEOUT }, async () => {
+    await fc.assert(
       fc.property(entries, fc.integer({ min: 0, max: 1000 * DAY_MS }), fc.integer({ min: 0, max: 1000 * DAY_MS }), (list, a, b) => {
         const settled = Date.parse(`${list[0].date}T00:00:00Z`) + 2 * DAY_MS;
         expect(buildAtomFeed(list, ORIGIN, settled + a)).toBe(buildAtomFeed(list, ORIGIN, settled + b));
@@ -175,8 +175,8 @@ describe("fuzz: Atom feed", () => {
     );
   });
 
-  it("entryTimestamp is always a real, past instant", () => {
-    fc.assert(
+  it("entryTimestamp is always a real, past instant", async () => {
+    await fc.assert(
       fc.property(
         date.chain((day) => fc.tuple(fc.constant(day), fc.option(generatedAt(day), { nil: undefined }))),
         fc.integer({ min: -DAY_MS, max: 40000 * DAY_MS }),
@@ -191,8 +191,8 @@ describe("fuzz: Atom feed", () => {
     );
   });
 
-  it("entryContent and entryTitle agree with the document for a lone entry", () => {
-    fc.assert(
+  it("entryContent and entryTitle agree with the document for a lone entry", async () => {
+    await fc.assert(
       fc.property(entry, (source) => {
         const html = entryContent(source, ORIGIN);
         expect(() => parseHtmlFragment(onTheWire(html), CONTENT_ELEMENTS)).not.toThrow();
@@ -215,8 +215,8 @@ describe("fuzz: Atom feed", () => {
     );
   });
 
-  it("canonicalOrigin is always the https origin of the request's host", () => {
-    fc.assert(
+  it("canonicalOrigin is always the https origin of the request's host", async () => {
+    await fc.assert(
       fc.property(fc.webUrl({ withQueryParameters: true }), (address) => {
         const url = new URL(address);
         const origin = canonicalOrigin(url);

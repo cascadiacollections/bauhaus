@@ -49,8 +49,8 @@ const anyKey = fc.oneof(
 );
 
 describe("fuzz: storage keys", () => {
-  it("locateKey maps a key to its day release or to nothing, and never throws", () => {
-    fc.assert(
+  it("locateKey maps a key to its day release or to nothing, and never throws", async () => {
+    await fc.assert(
       fc.property(anyKey, (key) => {
         const location = locateKey(key);
         const metadataDate = dateFromMetadataKey(key);
@@ -70,13 +70,13 @@ describe("fuzz: storage keys", () => {
     );
   });
 
-  it("isCalendarDate accepts exactly the days that exist", () => {
-    fc.assert(
+  it("isCalendarDate accepts exactly the days that exist", async () => {
+    await fc.assert(
       fc.property(dateShaped, ({ y, m, d, text }) => {
         expect(isCalendarDate(text)).toBe(m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m));
       }),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(fc.string({ maxLength: 14 }), (text) => {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) expect(isCalendarDate(text)).toBe(false);
       }),
@@ -220,8 +220,8 @@ const headerField = fc.oneof(
 const SAFE_HEADER = /^[\t\x20-\x7e]*$/;
 
 describe("fuzz: objects.json values used as headers", () => {
-  it("objectHttpMetadata passes on only values Headers accepts and a client can read", () => {
-    fc.assert(
+  it("objectHttpMetadata passes on only values Headers accepts and a client can read", async () => {
+    await fc.assert(
       fc.property(headerField, headerField, (contentType, cacheControl) => {
         const meta = objectHttpMetadata({ contentType, cacheControl });
         for (const [given, kept] of [[contentType, meta.contentType], [cacheControl, meta.cacheControl]]) {

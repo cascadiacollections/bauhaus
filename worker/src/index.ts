@@ -113,7 +113,7 @@ function explicitAcceptQuality(accept: string, mime: string): number | null {
     if (typeRaw.trim().toLowerCase() !== mime) continue;
     let q = 1;
     for (const param of params) {
-      const match = /^\s*q\s*=\s*([0-9]*\.?[0-9]+)\s*$/i.exec(param);
+      const match = /^\s*q\s*=\s*([0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*$/i.exec(param);
       if (!match) continue;
       const parsed = Number(match[1]);
       if (Number.isFinite(parsed)) q = Math.min(1, Math.max(0, parsed));
@@ -646,7 +646,9 @@ const ARCHIVE_MAX_LIST_CALLS = 25;
  */
 export function dateFromMetadataKey(key: string): string | null {
   const match = key.match(/^metadata\/(\d{4})\/(\d{2})\/(\d{2})\.json$/);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
+  if (!match) return null;
+  const date = `${match[1]}-${match[2]}-${match[3]}`;
+  return isCalendarDate(date) ? date : null;
 }
 
 export interface ArchiveQuery {
