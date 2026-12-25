@@ -23,7 +23,7 @@ import pytest
 import requests
 from fuzzing import awkward_text, budget, mostly
 from helpers import UPLOADS, FakeGitHub, FakeResponse, make_github_client
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 import benchmark_gate
@@ -425,7 +425,8 @@ _seconds = st.floats(min_value=0, max_value=1e6, allow_nan=False) | st.integers(
     max_style_transfer=_seconds,
     extra=st.dictionaries(st.sampled_from(["device", "date", "fetch_artwork"]), awkward_text | _seconds),
 )
-def test_benchmark_gate_fails_exactly_when_a_threshold_is_exceeded(
+@example(total=0.5, style_transfer=0.8, max_total=1.0, max_style_transfer=1.0, extra={})
+def test_benchmark_gate_rejects_impossible_timings_or_exceeded_thresholds(
     total,
     style_transfer,
     max_total,
@@ -447,4 +448,6 @@ def test_benchmark_gate_fails_exactly_when_a_threshold_is_exceeded(
         ]
         with patch.object(sys, "argv", argv), patch("builtins.print"):
             exit_code = benchmark_gate.main()
-    assert exit_code == int(total > max_total or style_transfer > max_style_transfer)
+    assert exit_code == int(
+        style_transfer > total or total > max_total or style_transfer > max_style_transfer
+    )
