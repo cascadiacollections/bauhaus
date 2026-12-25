@@ -126,6 +126,26 @@ class TestMaxSizeCLIArg:
             args = build_parser().parse_args(["--max-size", "768"])
             assert args.max_size == 768
 
+    @pytest.mark.parametrize("value", ["0", "-1", "not-a-size"])
+    def test_rejects_invalid_cli_value(self, value, capsys):
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args(["--max-size", value])
+        assert exc.value.code == 2
+        assert "argument --max-size:" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("value", ["0", "-1", "not-a-size"])
+    def test_rejects_invalid_env_default(self, value, monkeypatch, capsys):
+        monkeypatch.setenv("MAX_SIZE", value)
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args([])
+        assert exc.value.code == 2
+        assert "argument --max-size:" in capsys.readouterr().err
+
+    def test_cli_flag_overrides_invalid_env_default(self, monkeypatch):
+        monkeypatch.setenv("MAX_SIZE", "not-a-size")
+        args = build_parser().parse_args(["--max-size", "768"])
+        assert args.max_size == 768
+
 
 # --- Variant generation ---
 

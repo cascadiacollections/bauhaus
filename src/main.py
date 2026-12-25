@@ -356,6 +356,13 @@ def _parse_alpha(value: str) -> float:
     return alpha
 
 
+def _parse_max_size(value: str) -> int:
+    size = int(value)
+    if size <= 0:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return size
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI parser with backwards-compatible boolean flags."""
     parser = argparse.ArgumentParser(description="Generate daily stylized artwork")
@@ -412,8 +419,8 @@ def build_parser() -> argparse.ArgumentParser:
                         default=memory_profile,
                         help="Runtime profile for constrained CPUs/RAM "
                              "(default: balanced, env: MEMORY_PROFILE)")
-    parser.add_argument("--max-size", type=int,
-                        default=int(os.environ.get("MAX_SIZE", "1280")),
+    parser.add_argument("--max-size", type=_parse_max_size,
+                        default=os.environ.get("MAX_SIZE", "1280"),
                         help="Max processing resolution in px (default: 1280, env: MAX_SIZE)")
     parser.add_argument("--variants", dest="variants", nargs="?", const=True,
                         default=default_variants, type=_parse_cli_bool,
