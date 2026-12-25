@@ -86,7 +86,7 @@ def test_benchmark_gate_rejects_invalid_timings(tmp_path, payload):
 
 
 @pytest.mark.parametrize("option", ["--max-total", "--max-style-transfer"])
-@pytest.mark.parametrize("threshold", ["nan", "inf", "-1"])
+@pytest.mark.parametrize("threshold", ["nan", "inf", "-1", "-1e-400"])
 def test_benchmark_gate_rejects_invalid_thresholds(tmp_path, option, threshold):
     metrics = tmp_path / "metrics.json"
     metrics.write_text(json.dumps({
