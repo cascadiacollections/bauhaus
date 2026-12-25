@@ -20,10 +20,11 @@ def parse_threshold(value: str) -> float:
 
 
 def parse_duration(value: object, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         raise ValueError(f"{name} must be a JSON number")
     duration = float(value)
-    if not isfinite(duration) or duration < 0:
+    # Check the decoded decimal before float rounding can hide a negative value.
+    if not isfinite(duration) or value < 0:
         raise ValueError(f"{name} must be finite and non-negative")
     return duration
 
@@ -43,14 +44,14 @@ def main() -> int:
         return 1
 
     try:
-        payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+        payload = json.loads(metrics_path.read_text(encoding="utf-8"), parse_float=Decimal)
         total = parse_duration(payload["total_sec"], "total_sec")
         style_transfer = parse_duration(
             payload["timings_sec"]["style_transfer"], "timings_sec.style_transfer",
         )
         if style_transfer > total:
             raise ValueError("timings_sec.style_transfer cannot exceed total_sec")
-    except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+    except (InvalidOperation, KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
         print(f"Invalid benchmark metrics: {exc}", file=sys.stderr)
         return 1
 
