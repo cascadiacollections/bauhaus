@@ -3,14 +3,19 @@
 import argparse
 import json
 import sys
+from decimal import Decimal, InvalidOperation
 from math import isfinite
 from pathlib import Path
 
 
 def parse_threshold(value: str) -> float:
     threshold = float(value)
-    if not isfinite(threshold) or threshold < 0:
-        raise argparse.ArgumentTypeError("must be finite and non-negative")
+    try:
+        # Compare the original value because a negative float can underflow to -0.0.
+        if not isfinite(threshold) or Decimal(value) < 0:
+            raise argparse.ArgumentTypeError("must be finite and non-negative")
+    except InvalidOperation as exc:
+        raise argparse.ArgumentTypeError("must be a number") from exc
     return threshold
 
 
