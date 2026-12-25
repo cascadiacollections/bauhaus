@@ -14,6 +14,15 @@ def parse_threshold(value: str) -> float:
     return threshold
 
 
+def parse_duration(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a JSON number")
+    duration = float(value)
+    if not isfinite(duration) or duration < 0:
+        raise ValueError(f"{name} must be finite and non-negative")
+    return duration
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate bauhaus benchmark metrics thresholds")
     parser.add_argument("--metrics", required=True, help="Path to metrics JSON produced by src/main.py")
@@ -30,15 +39,10 @@ def main() -> int:
 
     try:
         payload = json.loads(metrics_path.read_text(encoding="utf-8"))
-        total = payload["total_sec"]
-        style_transfer = payload["timings_sec"]["style_transfer"]
-        if isinstance(total, bool) or isinstance(style_transfer, bool):
-            raise ValueError("benchmark timings cannot be booleans")
-        total = float(total)
-        style_transfer = float(style_transfer)
-        for name, duration in (("total_sec", total), ("timings_sec.style_transfer", style_transfer)):
-            if not isfinite(duration) or duration < 0:
-                raise ValueError(f"{name} must be finite and non-negative")
+        total = parse_duration(payload["total_sec"], "total_sec")
+        style_transfer = parse_duration(
+            payload["timings_sec"]["style_transfer"], "timings_sec.style_transfer",
+        )
         if style_transfer > total:
             raise ValueError("timings_sec.style_transfer cannot exceed total_sec")
     except (KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
