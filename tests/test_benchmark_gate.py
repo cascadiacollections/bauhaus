@@ -85,6 +85,33 @@ def test_benchmark_gate_rejects_invalid_timings(tmp_path, payload):
     assert "Invalid benchmark metrics:" in result.stderr
 
 
+@pytest.mark.parametrize(("total", "style_transfer", "field"), [
+    ("-1e-400", "0", "total_sec"),
+    ("1", "-1e-400", "timings_sec.style_transfer"),
+])
+def test_benchmark_gate_rejects_negative_timings_that_underflow(tmp_path, total, style_transfer, field):
+    metrics = tmp_path / "metrics.json"
+    metrics.write_text(
+        f'{{"total_sec": {total}, "timings_sec": {{"style_transfer": {style_transfer}}}}}',
+        encoding="utf-8",
+    )
+
+    script = Path(__file__).resolve().parents[1] / "src" / "benchmark_gate.py"
+    result = subprocess.run([
+        sys.executable,
+        str(script),
+        "--metrics",
+        str(metrics),
+        "--max-total",
+        "3.0",
+        "--max-style-transfer",
+        "1.0",
+    ], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 1
+    assert f"Invalid benchmark metrics: {field} must be finite and non-negative" in result.stderr
+
+
 @pytest.mark.parametrize("option", ["--max-total", "--max-style-transfer"])
 @pytest.mark.parametrize("threshold", ["nan", "inf", "-1", "-1e-400"])
 def test_benchmark_gate_rejects_invalid_thresholds(tmp_path, option, threshold):
