@@ -355,3 +355,20 @@ class TestRunDateConsistency:
         assert h.upload.call_args.kwargs["stripped_bytes"]
         formats = [v["format"] for v in manifest["variants"]]
         assert "stripped-jpeg" in formats
+
+    def test_no_strip_omits_stripped_variant_even_when_variants_are_enabled(self):
+        with _Harness(["--no-strip"]) as h:
+            main_mod.main()
+
+        kwargs = h.upload.call_args.kwargs
+        assert kwargs["stripped_bytes"] is None
+        assert "stripped.jpg" not in kwargs["variants"]
+        formats = [v["format"] for v in kwargs["manifest"]["variants"]]
+        assert "stripped-jpeg" not in formats
+
+    def test_dry_run_no_strip_does_not_write_stripped_file(self, tmp_path):
+        with _Harness(["--dry-run", "--no-strip"]), patch.object(main_mod, "OUTPUT_DIR", tmp_path):
+            main_mod.main()
+
+        assert (tmp_path / "stylized.jpg").exists()
+        assert not (tmp_path / "stylized.stripped.jpg").exists()
