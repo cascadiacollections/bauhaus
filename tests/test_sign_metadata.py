@@ -1,8 +1,15 @@
 """Tests for sign_metadata.py — GPG signing of metadata JSON."""
 
 import json
+import os
+import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from sign_metadata import sign_metadata
 
@@ -183,3 +190,59 @@ class TestSignMetadataString:
             sign_metadata(_SAMPLE_METADATA, key_id=None)
 
         assert "--local-user" not in calls_made[0]
+
+
+@pytest.mark.skipif(shutil.which("gpg") is None, reason="needs gpg")
+class TestRealGpg:
+    """Sign with a throwaway key, then verify as a consumer holding only the public key."""
+
+    @pytest.fixture
+    def home(self, monkeypatch) -> Iterator[Path]:
+        # Not tmp_path: gpg-agent's socket lives in here, and macOS's long
+        # temp paths overflow the ~104-byte limit on socket names.
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="gpg", ignore_cleanup_errors=True) as tmp:
+            monkeypatch.setenv("GNUPGHOME", tmp)
+            yield Path(tmp)
+            subprocess.run(["gpgconf", "--kill", "all"], check=False, capture_output=True)
+
+    @staticmethod
+    def _gpg(*args: str, home: Path, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["gpg", "--batch", *args], input=stdin, capture_output=True,
+            env={**os.environ, "GNUPGHOME": str(home)}, timeout=60, check=False,
+        )
+
+    def _create_key(self, home: Path, passphrase: str) -> None:
+        created = self._gpg(
+            "--pinentry-mode", "loopback", "--passphrase", passphrase,
+            "--quick-generate-key", "Throwaway <test@example.invalid>", "ed25519", "sign", "never",
+            home=home,
+        )
+        assert created.returncode == 0, created.stderr
+        # Generating caches the passphrase; CI starts from a cold agent.
+        subprocess.run(["gpgconf", "--kill", "all"], check=True, capture_output=True)
+
+    @pytest.mark.parametrize("passphrase", [None, "correct horse $battery"])
+    def test_signature_verifies_and_detects_tampering(self, home, passphrase):
+        self._create_key(home, passphrase or "")
+        text = json.dumps({"title": "Ünïcode"})
+        sig = sign_metadata(text, passphrase=passphrase)
+        assert sig is not None
+
+        consumer = home / "c"
+        consumer.mkdir(mode=0o700)
+        public_key = self._gpg("--armor", "--export", home=home).stdout
+        self._gpg("--import", home=consumer, stdin=public_key)
+        sig_path = home / "metadata.json.sig"
+        sig_path.write_bytes(sig)
+
+        def verify(data: str) -> int:
+            return self._gpg("--verify", str(sig_path), "-", home=consumer, stdin=data.encode()).returncode
+
+        assert verify(text) == 0
+        assert verify(text + " ") != 0
+
+    @pytest.mark.parametrize("passphrase", [None, "wrong"])
+    def test_unusable_passphrase_is_not_fatal(self, home, passphrase):
+        self._create_key(home, "right")
+        assert sign_metadata("{}", passphrase=passphrase) is None

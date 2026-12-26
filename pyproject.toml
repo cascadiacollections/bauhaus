@@ -81,4 +81,5 @@ ignore = [
 "tests/*" = [
     "S101",  # assert is the point of a test
     "S106",  # "hardcoded password" is a dummy GPG passphrase in a fixture
+    "S607",  # gpg and gpgconf from PATH, as sign_metadata itself does
 ]

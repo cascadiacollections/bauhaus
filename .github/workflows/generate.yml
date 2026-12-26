@@ -151,12 +151,21 @@ jobs:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         # Per-job keyring in the job's temp dir, so the signing key never
         # lingers on the long-lived self-hosted runner.
+        #
+        # Never fatal: a mis-pasted secret, or a runner without gpg, must not
+        # cost the day its artwork. main.py then publishes unsigned. Checking
+        # for a secret key catches a public key pasted by mistake, which
+        # imports without an error.
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
           install -d -m 700 "$GNUPGHOME"
-          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
-          echo "GPG key imported."
+          if echo "$GPG_PRIVATE_KEY" | gpg --batch --import &&
+             [ -n "$(gpg --batch --with-colons --list-secret-keys)" ]; then
+            echo "GPG key imported."
+          else
+            echo "::warning title=GPG key not imported::GPG_PRIVATE_KEY did not yield a usable private key, so today's metadata will be published unsigned."
+          fi
 
       # Scheduled runs prefer CC0 museum sources so published images are
       # normally uniformly CC0 and no API key is normally on the critical
