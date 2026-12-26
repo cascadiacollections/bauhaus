@@ -302,11 +302,11 @@ describe("GET /api/feed.atom", () => {
   });
 
   it("returns 304 for If-Modified-Since at or after the newest entry", async () => {
-    const { env, get } = feedEnv(metasFor(["2026-10-23", "2026-10-24"]));
+    const { env, get } = feedEnv(metasFor(datesEnding("2026-10-24", 5)));
     const res = await worker.fetch(feedRequest({ "If-Modified-Since": "Sat, 24 Oct 2026 04:09:21 GMT" }), env);
     expect(res.status).toBe(304);
     expect(res.headers.get("Last-Modified")).toBe("Sat, 24 Oct 2026 04:09:21 GMT");
-    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it("returns 200 for an older If-Modified-Since", async () => {
@@ -347,8 +347,8 @@ describe("GET /api/feed.atom", () => {
     expect(res.status).toBe(200);
   });
 
-  it("supports HEAD with the GET headers and no body, reading one entry", async () => {
-    const { env, get } = feedEnv(metasFor(["2026-10-23", "2026-10-24"]));
+  it("supports HEAD with the GET headers and no body, reading only the overlap window", async () => {
+    const { env, get } = feedEnv(metasFor(datesEnding("2026-10-24", 5)));
     const full = await worker.fetch(feedRequest(), env);
     get.mockClear();
 
@@ -358,7 +358,35 @@ describe("GET /api/feed.atom", () => {
     for (const h of ["Content-Type", "Cache-Control", "ETag", "Last-Modified", "Access-Control-Allow-Origin"]) {
       expect(res.headers.get(h)).toBe(full.headers.get(h));
     }
-    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("matches GET on HEAD and If-Modified-Since when an earlier day was generated later", async () => {
+    const { env } = feedEnv({
+      "2026-10-23": meta("2026-10-23", { generated_at: "2026-10-24T10:00:00+00:00" }),
+      "2026-10-24": meta("2026-10-24", { generated_at: "2026-10-24T04:09:21+00:00" }),
+    });
+    const full = await worker.fetch(feedRequest(), env);
+    expect(full.status).toBe(200);
+    expect(full.headers.get("Last-Modified")).toBe("Sat, 24 Oct 2026 10:00:00 GMT");
+
+    const head = await worker.fetch(feedRequest({}, "HEAD"), env);
+    expect(head.status).toBe(200);
+    expect(head.headers.get("Last-Modified")).toBe("Sat, 24 Oct 2026 10:00:00 GMT");
+
+    const stale = await worker.fetch(
+      feedRequest({ "If-Modified-Since": "Sat, 24 Oct 2026 04:09:21 GMT" }),
+      env,
+    );
+    expect(stale.status).toBe(200);
+    expect(stale.headers.get("Last-Modified")).toBe("Sat, 24 Oct 2026 10:00:00 GMT");
+
+    const fresh = await worker.fetch(
+      feedRequest({ "If-Modified-Since": "Sat, 24 Oct 2026 10:00:00 GMT" }),
+      env,
+    );
+    expect(fresh.status).toBe(304);
+    expect(fresh.headers.get("Last-Modified")).toBe("Sat, 24 Oct 2026 10:00:00 GMT");
   });
 
   it("returns 404 JSON when nothing is published", async () => {
