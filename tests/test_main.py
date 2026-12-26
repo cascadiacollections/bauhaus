@@ -153,6 +153,55 @@ class TestMaxSizeCLIArg:
         assert args.max_size == 768
 
 
+class TestEnvironmentDefaults:
+    """MEMORY_PROFILE and GENERATE_VARIANTS, which set the defaults of flags."""
+
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch):
+        monkeypatch.delenv("MEMORY_PROFILE", raising=False)
+        monkeypatch.delenv("GENERATE_VARIANTS", raising=False)
+
+    @pytest.mark.parametrize("name, flag", [
+        ("MEMORY_PROFILE", "--memory-profile"),
+        ("GENERATE_VARIANTS", "--variants"),
+    ])
+    def test_rejects_invalid_value(self, name, flag, monkeypatch, capsys):
+        monkeypatch.setenv(name, "low-memroy")
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args([])
+        assert exc.value.code == 2
+        assert f"argument {flag}:" in capsys.readouterr().err
+
+    def test_flags_override_invalid_values(self, monkeypatch):
+        monkeypatch.setenv("MEMORY_PROFILE", "bad")
+        monkeypatch.setenv("GENERATE_VARIANTS", "bad")
+        args = build_parser().parse_args(["--memory-profile", "low-memory", "--no-variants"])
+        assert args.memory_profile == "low-memory"
+        assert args.variants is False
+
+    @pytest.mark.parametrize("value", ["", "  "])
+    def test_blank_means_unset(self, value, monkeypatch):
+        monkeypatch.setenv("MEMORY_PROFILE", value)
+        monkeypatch.setenv("GENERATE_VARIANTS", value)
+        args = build_parser().parse_args([])
+        assert args.memory_profile == "balanced"
+        assert args.variants is True
+
+    @pytest.mark.parametrize("value, expected", [
+        ("0", False), ("no", False), ("FALSE", False), ("1", True), ("true", True),
+    ])
+    def test_generate_variants_boolean_spellings(self, value, expected, monkeypatch):
+        monkeypatch.setenv("GENERATE_VARIANTS", value)
+        assert build_parser().parse_args([]).variants is expected
+
+    def test_low_memory_turns_variants_off(self, monkeypatch):
+        monkeypatch.setenv("MEMORY_PROFILE", "low-memory")
+        monkeypatch.setenv("GENERATE_VARIANTS", "true")
+        args = build_parser().parse_args([])
+        assert args.memory_profile == "low-memory"
+        assert args.variants is False
+
+
 # --- Variant generation ---
 
 
