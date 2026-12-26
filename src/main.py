@@ -8,6 +8,7 @@ import random
 import socket
 import sys
 import time
+import unicodedata
 from datetime import UTC, date, datetime
 from io import BytesIO
 from math import gcd
@@ -40,6 +41,9 @@ OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
 _EXIF_IMAGE_DESCRIPTION = 0x010E
 _EXIF_ARTIST = 0x013B
 _EXIF_COPYRIGHT = 0x8298
+# Typographic punctuation common in museum titles, and its ASCII stand-in.
+_EXIF_PUNCTUATION = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+                                   "\u2013": "-", "\u2014": "-"})
 
 
 def _max_rss_mb() -> float | None:
@@ -135,6 +139,18 @@ def strip_exif(image: Image.Image) -> bytes:
     return buf.getvalue()
 
 
+def _exif_ascii(text: str) -> str:
+    """Fold *text* for an EXIF ASCII tag.
+
+    ImageDescription, Artist and Copyright are ASCII-typed, and Pillow writes
+    every other character as "?": "Paul Cézanne" was published as
+    "Paul C?zanne". Accents are dropped and typographic punctuation becomes
+    its ASCII form; anything left that has no ASCII form is still "?".
+    """
+    decomposed = unicodedata.normalize("NFKD", text.translate(_EXIF_PUNCTUATION))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 def embed_exif(image: Image.Image, metadata: dict, progressive: bool = False) -> bytes:
     """Encode image as JPEG with EXIF metadata (title, artist, copyright).
 
@@ -150,12 +166,13 @@ def embed_exif(image: Image.Image, metadata: dict, progressive: bool = False) ->
         progressive: If True, encode as progressive JPEG for faster perceived load.
     """
     exif = Image.Exif()
-    exif[_EXIF_IMAGE_DESCRIPTION] = metadata.get("title", "")
+    exif[_EXIF_IMAGE_DESCRIPTION] = _exif_ascii(metadata.get("title", ""))
     artist = metadata.get("photographer") or metadata.get("artist", "")
-    exif[_EXIF_ARTIST] = artist
+    exif[_EXIF_ARTIST] = _exif_ascii(artist)
     license_name = metadata.get("license", "")
     license_url = metadata.get("license_url", "")
-    exif[_EXIF_COPYRIGHT] = f"{license_name} — {license_url}" if license_url else license_name
+    copyright_text = f"{license_name} - {license_url}" if license_url else license_name
+    exif[_EXIF_COPYRIGHT] = _exif_ascii(copyright_text)
     buf = BytesIO()
     image.save(buf, format="JPEG", quality=95, progressive=progressive, exif=exif.tobytes())
     return buf.getvalue()
