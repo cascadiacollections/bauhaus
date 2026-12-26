@@ -60,20 +60,26 @@ class TestStyleRotation:
 
 
 class TestVariantsCLIArg:
-    def test_accepts_false_value(self):
-        parser = build_parser()
-        args = parser.parse_args(["--variants=false"])
-        assert args.variants is False
+    @pytest.mark.parametrize("value", ["false", "0", "NO", " off ", ""])
+    def test_accepts_false_value(self, value):
+        assert build_parser().parse_args([f"--variants={value}"]).variants is False
 
-    def test_accepts_true_value(self):
-        parser = build_parser()
-        args = parser.parse_args(["--variants=true"])
-        assert args.variants is True
+    @pytest.mark.parametrize("value", ["true", "1", "YES", " on "])
+    def test_accepts_true_value(self, value):
+        assert build_parser().parse_args([f"--variants={value}"]).variants is True
+
+    def test_accepts_bare_flag(self):
+        assert build_parser().parse_args(["--variants"]).variants is True
 
     def test_accepts_no_variants_flag(self):
-        parser = build_parser()
-        args = parser.parse_args(["--no-variants"])
-        assert args.variants is False
+        assert build_parser().parse_args(["--no-variants"]).variants is False
+
+    @pytest.mark.parametrize("value", ["flase", "2"])
+    def test_rejects_invalid_value(self, value, capsys):
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args([f"--variants={value}"])
+        assert exc.value.code == 2
+        assert "argument --variants:" in capsys.readouterr().err
 
 
 class TestAlphaCLIArgs:
