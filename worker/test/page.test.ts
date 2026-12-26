@@ -448,6 +448,25 @@ describe("GET /", () => {
     expect(await head.text()).toBe("");
   });
 
+  it("answers a bad ASSETS_REPO with the HTML 503 page, not JSON", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const badEnv = { ...env(), ASSETS_REPO: "" };
+    const res = await worker.fetch(new Request(`${ORIGIN}/?date=${PREV}`), badEnv);
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Retry-After")).toBe("60");
+    expect(res.headers.get("Content-Security-Policy")).toBe(await pageCsp());
+    const html = await res.text();
+    expect(textOf(one(parsePage(html), "h1"))).toBe("The artwork can't be loaded right now");
+    expect(html).toContain(`<a href="${dayHref(PREV)}">Try again</a>`);
+
+    const head = await worker.fetch(new Request(`${ORIGIN}/`, { method: "HEAD" }), badEnv);
+    expect(head.status).toBe(503);
+    expect(head.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(await head.text()).toBe("");
+  });
+
   it("shows the day once storage answers again", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 503 })));
