@@ -26,7 +26,7 @@ _CONTROLLED_ENV = frozenset({
     "GPG_KEY_ID", "GPG_PASSPHRASE", "GPG_PRIVATE_KEY",
     "STYLE_MODE", "LANDSCAPES_ONLY", "MEMORY_PROFILE",
     "GENERATE_VARIANTS", "MAX_SIZE", "METRICS_OUT", "METRICS_LABEL",
-    "ALLOW_UNSPLASH_FALLBACK",
+    "ALLOW_UNSPLASH_FALLBACK", "GITHUB_ACTIONS",
 })
 
 
@@ -339,6 +339,12 @@ class TestGpgGating:
         assert h.sign.call_count == 1
         assert h.sign.call_args.kwargs["key_id"] == "DEADBEEF"
 
+    def test_key_id_loses_surrounding_whitespace(self):
+        """A newline pasted into the GPG_KEY_ID secret must not leave the day unsigned."""
+        with _Harness([], env={"GPG_KEY_ID": " DEADBEEF\n"}) as h:
+            main_mod.main()
+        assert h.sign.call_args.kwargs["key_id"] == "DEADBEEF"
+
     def test_signs_with_passphrase_only(self):
         with _Harness([], env={"GPG_PASSPHRASE": "hunter2"}) as h:
             main_mod.main()
@@ -357,6 +363,15 @@ class TestGpgGating:
             main_mod.main()
         assert h.upload.call_count == 1
         assert h.upload.call_args.kwargs["metadata_sig"] is None
+
+    @pytest.mark.parametrize("signature", [None, b"sig"])
+    def test_unsigned_day_is_flagged_on_the_actions_run(self, signature, capsys):
+        env = {"GPG_KEY_ID": "DEADBEEF", "GITHUB_ACTIONS": "true"}
+        with _Harness([], env=env) as h:
+            h.sign.return_value = signature
+            main_mod.main()
+        warned = "::warning title=Metadata not signed::" in capsys.readouterr().out
+        assert warned == (signature is None)
 
 
 class TestRunDateConsistency:
