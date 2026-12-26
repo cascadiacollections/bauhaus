@@ -908,6 +908,17 @@ describe("routes over GitHub Releases", () => {
     expect(await health.json()).toEqual({ status: "unhealthy", error: "storage unavailable" });
   });
 
+  it("reports /api/health as unhealthy when ASSETS_REPO is missing or malformed", async () => {
+    const badEnv = { ...env(), ASSETS_REPO: "" };
+    const getRes = await worker.fetch(req("/api/health"), badEnv);
+    expect(getRes.status).toBe(503);
+    expect(await getRes.json()).toEqual({ status: "unhealthy", error: "storage unavailable" });
+
+    const headRes = await worker.fetch(req("/api/health", { method: "HEAD" }), badEnv);
+    expect(headRes.status).toBe(503);
+    expect(await headRes.text()).toBe("");
+  });
+
   it("reads every key the history cron commits", async () => {
     await setup();
     const bucket = storageFor({ ASSETS_REPO: REPO });

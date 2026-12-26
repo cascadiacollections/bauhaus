@@ -1341,13 +1341,13 @@ export default {
  * "ok" means today's artwork is published, or it is still before
  * HEALTH_GRACE_HOUR_UTC and yesterday's is the newest there can be.
  */
-async function serveHealth(bucket: R2Bucket, isHead = false): Promise<Response> {
+async function serveHealth(env: Env, ctx?: ExecutionContext, isHead = false): Promise<Response> {
   let today: string;
   try {
-    today = await getToday(bucket);
+    today = await getToday(storageFor(env, ctx));
   } catch (err) {
-    // Never published, or R2 is down — either way this probe must report
-    // unhealthy rather than the 404 the generic handler would produce.
+    // Never published, misconfigured, or upstream down — either way this probe
+    // must report unhealthy rather than the generic error handler's response.
     const reason = err instanceof NoLatestError ? "no artwork published" : "storage unavailable";
     return new Response(isHead ? null : JSON.stringify({ status: "unhealthy", error: reason }), {
       status: 503,
@@ -1403,13 +1403,22 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
       return res;
     }
 
+    if (path === "/api/health") {
+      return serveHealth(env, ctx, isHead);
+    }
+
+    // GET|HEAD / → the day viewer
+    if (path === "/") {
+      try {
+        return await servePage(request, storageFor(env, ctx), url, isHead);
+      } catch (err) {
+        return pageUnavailable(err, url, isHead);
+      }
+    }
+
     // Construction throws on a bad ASSETS_REPO; that lands in fetch()'s catch
     // as a 503, like any other storage fault.
     const bucket = storageFor(env, ctx);
-
-    if (path === "/api/health") {
-      return serveHealth(bucket, isHead);
-    }
 
     // GET|HEAD /api/archive → the dates that have published artwork
     if (path === "/api/archive") {
@@ -1419,11 +1428,6 @@ async function handle(request: Request, env: Env, ctx?: ExecutionContext): Promi
     // GET|HEAD /api/feed.atom → Atom feed of the newest artwork
     if (path === "/api/feed.atom") {
       return serveFeed(request, bucket, url, isHead);
-    }
-
-    // GET|HEAD / → the day viewer
-    if (path === "/") {
-      return servePage(request, bucket, url, isHead).catch((err: unknown) => pageUnavailable(err, url, isHead));
     }
 
     if (hasInvalidFormat(url)) {
