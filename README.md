@@ -443,6 +443,11 @@ as an ordinary test next to the others.
 | `METRICS_LABEL` | Optional label recorded in the metrics JSON to annotate benchmark runs (also `--metrics-label`). |
 | `NTFY_TOPIC` | [ntfy.sh](https://ntfy.sh) topic for success/failure notifications. Set as a repository secret; notification steps are skipped when unset. |
 
+On/off settings (`LANDSCAPES_ONLY`, `GENERATE_VARIANTS`, `ALLOW_UNSPLASH_FALLBACK`)
+accept `true`/`false`, `yes`/`no`, `on`/`off` or `1`/`0`. These three, `STYLE_MODE`
+and `MEMORY_PROFILE` use their default when blank; any other value stops the run
+with an error before anything is fetched.
+
 ### Secrets and deployment hygiene
 
 - Keep secrets in GitHub Actions secrets / local `.env` files only; never print them in logs.

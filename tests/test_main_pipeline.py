@@ -141,6 +141,52 @@ class TestMainOrchestration:
             main_mod.main()
         assert h.fetch.call_args.kwargs["emergency_fallback"] is True
 
+    @pytest.mark.parametrize("name", [
+        "STYLE_MODE", "LANDSCAPES_ONLY", "ALLOW_UNSPLASH_FALLBACK",
+        "MEMORY_PROFILE", "GENERATE_VARIANTS",
+    ])
+    def test_invalid_environment_setting_stops_before_any_work(self, name, capsys):
+        with _Harness([], env={name: "flase"}) as h, pytest.raises(SystemExit) as exc:
+            main_mod.main()
+        assert exc.value.code == 2
+        assert "error:" in capsys.readouterr().err
+        assert h.assert_unpublished.call_count == 0
+        assert h.fetch.call_count == 0
+
+    @pytest.mark.parametrize("value, expected", [
+        ("0", False), ("off", False), ("False", False), ("1", True), ("true", True),
+    ])
+    def test_boolean_environment_spellings(self, value, expected):
+        env = {"LANDSCAPES_ONLY": value, "ALLOW_UNSPLASH_FALLBACK": value}
+        with _Harness([], env=env) as h:
+            main_mod.main()
+        assert h.fetch.call_args.kwargs["landscapes_only"] is expected
+        assert h.fetch.call_args.kwargs["emergency_fallback"] is expected
+
+    def test_blank_environment_settings_mean_unset(self):
+        """A manual dispatch passes ALLOW_UNSPLASH_FALLBACK as an empty string."""
+        names = ("STYLE_MODE", "LANDSCAPES_ONLY", "ALLOW_UNSPLASH_FALLBACK",
+                 "MEMORY_PROFILE", "GENERATE_VARIANTS")
+        with _Harness([], env=dict.fromkeys(names, "")) as h:
+            main_mod.main()
+        assert h.fetch.call_args.kwargs["landscapes_only"] is True
+        assert h.fetch.call_args.kwargs["emergency_fallback"] is False
+        assert h.upload.call_args.kwargs["variants"]
+
+    @pytest.mark.parametrize("scheduled", [True, False])
+    def test_generate_workflow_environment(self, scheduled):
+        """The values .github/workflows/generate.yml passes today."""
+        env = {
+            "STYLE_MODE": "curated", "LANDSCAPES_ONLY": "true",
+            "MEMORY_PROFILE": "balanced", "MAX_SIZE": "1536", "GENERATE_VARIANTS": "true",
+            "ALLOW_UNSPLASH_FALLBACK": "true" if scheduled else "",
+        }
+        with _Harness(["--source", "met"], env=env) as h:
+            main_mod.main()
+        assert h.fetch.call_args.kwargs["landscapes_only"] is True
+        assert h.fetch.call_args.kwargs["emergency_fallback"] is scheduled
+        assert h.upload.call_args.kwargs["variants"]
+
     def test_dry_run_never_uploads(self, tmp_path):
         with _Harness(["--dry-run"]) as h, patch.object(main_mod, "OUTPUT_DIR", tmp_path):
             main_mod.main()

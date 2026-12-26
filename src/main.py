@@ -37,6 +37,9 @@ from variants import generate_variants
 STYLES_DIR = Path(__file__).resolve().parent.parent / "styles"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "output"
 
+STYLE_MODES = ("curated", "random")
+MEMORY_PROFILES = ("balanced", "low-memory")
+
 # EXIF tag IDs
 _EXIF_IMAGE_DESCRIPTION = 0x010E
 _EXIF_ARTIST = 0x013B
@@ -367,6 +370,32 @@ def _parse_cli_bool(value: str) -> bool:
     raise argparse.ArgumentTypeError("expected true/false, yes/no, on/off, or 1/0")
 
 
+def _env_setting(name: str, default: str) -> str:
+    """Read an environment setting, treating blank as unset.
+
+    GitHub Actions passes an expression with no value as an empty string, not
+    as a missing variable.
+    """
+    return os.environ.get(name, "").strip() or default
+
+
+def _parse_memory_profile(value: str) -> str:
+    # argparse does not check defaults against `choices`, so a value from
+    # MEMORY_PROFILE is only validated if the type function does it.
+    if value not in MEMORY_PROFILES:
+        raise argparse.ArgumentTypeError(f"expected {' or '.join(MEMORY_PROFILES)}, got {value!r}")
+    return value
+
+
+def _env_bool(parser: argparse.ArgumentParser, name: str, default: str) -> bool:
+    """Read an on/off environment setting, exiting with a usage error if invalid."""
+    value = _env_setting(name, default)
+    try:
+        return _parse_cli_bool(value)
+    except argparse.ArgumentTypeError as exc:
+        parser.error(f"environment variable {name}: {exc}, got {value!r}")
+
+
 def _parse_alpha(value: str) -> float:
     alpha = float(value)
     if not 0.0 <= alpha <= 1.0:
@@ -428,12 +457,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--strip", action=argparse.BooleanOptionalAction,
                         default=True,
                         help="Pre-generate EXIF-stripped image variant (default: on)")
-    memory_profile = os.environ.get("MEMORY_PROFILE", "balanced")
-    default_variants = os.environ.get("GENERATE_VARIANTS", "true").lower() != "false"
+    # Left as strings: argparse runs a string default through `type` when the
+    # flag is absent, so bad values are rejected but a flag still overrides them.
+    memory_profile = _env_setting("MEMORY_PROFILE", "balanced")
+    default_variants = _env_setting("GENERATE_VARIANTS", "true")
     if memory_profile == "low-memory":
-        default_variants = False
+        default_variants = "false"
 
-    parser.add_argument("--memory-profile", choices=["balanced", "low-memory"],
+    parser.add_argument("--memory-profile", choices=MEMORY_PROFILES,
+                        type=_parse_memory_profile,
                         default=memory_profile,
                         help="Runtime profile for constrained CPUs/RAM "
                              "(default: balanced, env: MEMORY_PROFILE)")
@@ -493,12 +525,15 @@ def main():
     args = parser.parse_args()
     metrics_path = Path(args.metrics_out).expanduser() if args.metrics_out else None
 
-    style_mode = os.environ.get("STYLE_MODE", "curated")
-    landscapes_only = not args.any_subject and os.environ.get("LANDSCAPES_ONLY", "true").lower() != "false"
+    style_mode = _env_setting("STYLE_MODE", "curated")
+    if style_mode not in STYLE_MODES:
+        parser.error(f"environment variable STYLE_MODE: expected {' or '.join(STYLE_MODES)}, "
+                     f"got {style_mode!r}")
+    landscapes_only = not args.any_subject and _env_bool(parser, "LANDSCAPES_ONLY", "true")
     # Off by default — see fetch_artwork's emergency_fallback docstring. The
     # scheduled workflow turns this on so a day where both CC0 museums are
     # down does not come up empty.
-    emergency_fallback = os.environ.get("ALLOW_UNSPLASH_FALLBACK", "false").lower() == "true"
+    emergency_fallback = _env_bool(parser, "ALLOW_UNSPLASH_FALLBACK", "false")
 
     args.max_size, args.variants = resolve_runtime_profile(
         args.max_size,
