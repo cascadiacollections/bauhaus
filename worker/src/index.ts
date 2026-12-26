@@ -40,6 +40,7 @@
 import {
   buildAtomFeed,
   canonicalOrigin,
+  entryTimestamp,
   feedEtag,
   feedUpdated,
   FEED_ENTRY_LIMIT,
@@ -923,16 +924,29 @@ async function loadFeedEntries(bucket: R2Bucket, dates: string[]): Promise<FeedE
 }
 
 /**
- * First listed date whose metadata can be read, walking newest first. Reads
- * one object on a healthy archive and falls back to earlier dates when the
- * newest entry's metadata is missing, matching loadFeedEntries().
+ * Computes `Last-Modified` (`feedUpdated`) by walking newest-first without
+ * reading every entry. Once the first readable entry establishes `latest`,
+ * only an earlier date whose 2-day `generated_at` window could still exceed
+ * `latest` (at most the previous calendar day) is read.
  */
-async function loadNewestFeedEntry(bucket: R2Bucket, dates: string[]): Promise<FeedEntryInput | null> {
+async function loadFeedLastModified(
+  bucket: R2Bucket,
+  dates: string[],
+  now: number,
+): Promise<number | null> {
+  let latest: number | null = null;
   for (const date of dates) {
+    if (latest !== null) {
+      if (latest >= now || Date.parse(`${date}T00:00:00Z`) + 2 * 86_400_000 <= latest) {
+        break;
+      }
+    }
     const entry = await loadFeedEntry(bucket, date);
-    if (entry) return entry;
+    if (!entry) continue;
+    const ts = entryTimestamp(entry, now);
+    latest = latest === null ? ts : Math.max(latest, ts);
   }
-  return null;
+  return latest;
 }
 
 /**
@@ -940,9 +954,10 @@ async function loadNewestFeedEntry(bucket: R2Bucket, dates: string[]): Promise<F
  *
  * Conditional requests are the common case, so they stay on the date index.
  * If-None-Match compares the ETag from that index and reads no metadata.
- * If-Modified-Since also reads the newest day's metadata. Only a full 200
- * reads every entry. The index is the latest day's dates.json, stored in the
- * colo cache with the other release assets, so a repeat poll does not
+ * If-Modified-Since and HEAD read only the newest day's metadata (plus the
+ * previous day when its 2-day `generated_at` window could exceed it). Only a
+ * full 200 reads every entry. The index is the latest day's dates.json, stored
+ * in the colo cache with the other release assets, so a repeat poll does not
  * download it again.
  */
 async function serveFeed(request: Request, bucket: R2Bucket, url: URL, isHead: boolean): Promise<Response> {
@@ -955,7 +970,7 @@ async function serveFeed(request: Request, bucket: R2Bucket, url: URL, isHead: b
   const now = Date.now();
 
   // RFC 9110 §13.1.3: If-Modified-Since is ignored when If-None-Match is present.
-  let newest: FeedEntryInput | null | undefined;
+  let lastModified: number | null | undefined;
   const ifNoneMatch = request.headers.get("If-None-Match");
   if (ifNoneMatch !== null) {
     if (etagMatches(ifNoneMatch, etag)) {
@@ -964,21 +979,18 @@ async function serveFeed(request: Request, bucket: R2Bucket, url: URL, isHead: b
   } else {
     const ifModifiedSince = request.headers.get("If-Modified-Since");
     if (ifModifiedSince !== null) {
-      newest = await loadNewestFeedEntry(bucket, dates);
-      if (newest) {
-        const lastModified = feedUpdated([newest], now);
-        if (notModifiedSince(ifModifiedSince, lastModified)) {
-          return new Response(null, { status: 304, headers: feedHeaders(etag, lastModified) });
-        }
+      lastModified = await loadFeedLastModified(bucket, dates, now);
+      if (lastModified !== null && notModifiedSince(ifModifiedSince, lastModified)) {
+        return new Response(null, { status: 304, headers: feedHeaders(etag, lastModified) });
       }
     }
   }
 
-  // HEAD needs only Last-Modified, which is the newest available entry's time.
+  // HEAD needs only Last-Modified, matching GET without reading every entry.
   if (isHead) {
-    const entry = newest !== undefined ? newest : await loadNewestFeedEntry(bucket, dates);
-    if (!entry) throw new NoLatestError("No metadata for published dates");
-    return new Response(null, { status: 200, headers: feedHeaders(etag, feedUpdated([entry], now)) });
+    const updated = lastModified !== undefined ? lastModified : await loadFeedLastModified(bucket, dates, now);
+    if (updated === null) throw new NoLatestError("No metadata for published dates");
+    return new Response(null, { status: 200, headers: feedHeaders(etag, updated) });
   }
 
   const entries = await loadFeedEntries(bucket, dates);
