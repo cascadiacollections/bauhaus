@@ -403,6 +403,24 @@ class TestExtractExif:
         assert result.get("Artist") == "Jane Doe"
         assert "Copyright" in result
 
+    def test_copyright_separator_survives_ascii_encoding(self):
+        """EXIF Copyright is an ASCII tag: the separator must not become "?"."""
+        img = _make_test_image()
+        metadata = {"title": "T", "artist": "A", "license": "CC0-1.0",
+                    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/"}
+        result = extract_exif(embed_exif(img, metadata))
+        assert result["Copyright"] == (
+            "CC0-1.0 - https://creativecommons.org/publicdomain/zero/1.0/"
+        )
+
+    def test_accented_credit_is_transliterated_not_replaced(self):
+        """Accents and typographic punctuation fold to ASCII instead of "?"."""
+        img = _make_test_image()
+        metadata = {"title": "Café à Paris — l’Été", "artist": "Paul Cézanne"}
+        result = extract_exif(embed_exif(img, metadata))
+        assert result["ImageDescription"] == "Cafe a Paris - l'Ete"
+        assert result["Artist"] == "Paul Cezanne"
+
     def test_extract_returns_strings(self):
         """All values in extracted EXIF dict should be strings."""
         img = _make_test_image()
