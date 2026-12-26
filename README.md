@@ -463,17 +463,22 @@ the `Import GPG key` step whenever `GPG_PRIVATE_KEY` is unset, and
 `sign_metadata()` returns `None` rather than failing, so runs succeed silently
 without a signature.
 
-To turn it on, set three repository secrets:
+To turn it on, set `GPG_PRIVATE_KEY` as a repository secret. The other two depend on the key:
 
 | Secret | What it is |
 |--------|-----------|
 | `GPG_PRIVATE_KEY` | ASCII-armoured private key. Gates the workflow's import step, and on its own is enough to enable signing. |
-| `GPG_KEY_ID` | Key ID or fingerprint, passed to `gpg --local-user`. Optional when the imported key is the only secret key present. |
+| `GPG_KEY_ID` | Fingerprint or key ID, passed to `gpg --local-user`. Optional when the imported key is the only secret key present. |
 | `GPG_PASSPHRASE` | Passphrase, if the key has one. Omit for a passphrase-less key. |
 
-Setting any one of the three turns signing on. The signature covers the canonical JSON bytes that are uploaded, byte for byte.
+The signature covers the canonical JSON bytes that are uploaded, byte for byte.
 
-Verify a published day:
+A signing problem never stops the daily run. If the key cannot be imported or
+used, that day is published unsigned and the workflow run carries a warning
+annotation. Published days are immutable, so an unsigned day stays unsigned, as
+do all the days from before signing was turned on.
+
+Verify a published day, with the public key already imported (`gpg --import`):
 
 ```bash
 BASE=https://bauhaus.cascadiacollections.workers.dev
@@ -482,20 +487,22 @@ curl -sf "$BASE/api/2026-01-02.json.sig" -o metadata.json.sig
 gpg --verify metadata.json.sig metadata.json
 ```
 
-Generating and exporting a signing key:
+Generating and exporting a signing key (the name and email become public with
+the public key):
 
 ```bash
-# Create a signing-only key (no expiry prompt in batch mode)
+# Create a signing-only key that never expires. gpg asks for a passphrase;
+# if you set one, it is GPG_PASSPHRASE.
 gpg --quick-generate-key "Bauhaus <you@example.com>" ed25519 sign never
 
-# Fingerprint → GPG_KEY_ID
-gpg --list-secret-keys --keyid-format=long
+# The 40-character line under "sec" is the fingerprint → GPG_KEY_ID
+gpg --list-secret-keys
 
-# Private key → GPG_PRIVATE_KEY (paste the whole armoured block)
-gpg --armor --export-secret-keys <KEY_ID>
+# Private key → GPG_PRIVATE_KEY, the whole armoured block
+gpg --armor --export-secret-keys <FINGERPRINT> | gh secret set GPG_PRIVATE_KEY
 
 # Public key — publish this so consumers can verify
-gpg --armor --export <KEY_ID>
+gpg --armor --export <FINGERPRINT>
 ```
 
 The signature covers the metadata JSON only, not the image bytes.

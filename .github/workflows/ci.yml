@@ -62,10 +62,11 @@ jobs:
       UV_PYTHON_PREFERENCE: only-system
     steps:
       # actions/checkout needs git, and the slim image ships without it.
-      - name: Install git
+      # gnupg is for the signing tests, which skip themselves when it is missing.
+      - name: Install git and gnupg
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates
+          apt-get install -y --no-install-recommends git ca-certificates gnupg
           rm -rf /var/lib/apt/lists/*
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -334,14 +334,16 @@ describe("metadata signature route", () => {
     };
   }
 
-  const SIG = "-----BEGIN PGP SIGNATURE-----\nabc\n-----END PGP SIGNATURE-----\n";
+  // `gpg --detach-sign` writes binary, not ASCII armour, so these bytes are
+  // deliberately not valid UTF-8: decoding them as text would break the signature.
+  const SIG = new Uint8Array([0x88, 0x75, 0x04, 0x00, 0x16, 0xff, 0xfe, 0xc3, 0x28]);
 
   function sigObject() {
     return {
       httpEtag: '"sig-etag"',
       body: new ReadableStream({
         start(c) {
-          c.enqueue(new TextEncoder().encode(SIG));
+          c.enqueue(SIG);
           c.close();
         },
       }),
@@ -356,7 +358,7 @@ describe("metadata signature route", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("application/pgp-signature");
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
-    expect(await res.text()).toBe(SIG);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(SIG);
   });
 
   it("404s with CORS when a date has no signature", async () => {

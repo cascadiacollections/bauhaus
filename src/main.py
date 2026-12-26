@@ -739,7 +739,8 @@ def main():
 
     # Sign metadata with PGP key (optional — skipped when GPG is not configured)
     metadata_sig: bytes | None = None
-    gpg_key_id = os.environ.get("GPG_KEY_ID")
+    # Stripped: a newline pasted into the secret makes gpg report "No secret key".
+    gpg_key_id = os.environ.get("GPG_KEY_ID", "").strip() or None
     gpg_passphrase = os.environ.get("GPG_PASSPHRASE")
     # GPG_PRIVATE_KEY is what the workflows gate the key *import* on, and the
     # README's `gpg --quick-generate-key ... never` recipe produces a
@@ -757,6 +758,11 @@ def main():
             print("  Metadata signed successfully.")
         else:
             print("  ⚠ Metadata signing skipped or failed — continuing without signature.")
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                # Otherwise the run is green and nobody learns that the day,
+                # which can never be republished, went out unsigned.
+                print("::warning title=Metadata not signed::Publishing without a signature; "
+                      "see the gpg error in this step's log.")
 
     if args.dry_run:
         # Save locally
