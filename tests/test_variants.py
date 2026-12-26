@@ -55,3 +55,9 @@ class TestGenerateVariants:
         result = generate_variants(_dummy_image())
         assert "webp" not in result
         assert "avif" not in result
+
+    def test_can_omit_stripped_jpeg(self):
+        variants = generate_variants(_dummy_image(), include_stripped=False)
+        assert "stripped.jpg" not in variants
+        assert "progressive.jpg" in variants
+        assert "webp" in variants

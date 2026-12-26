@@ -650,11 +650,12 @@ def main():
         print("Generating EXIF-stripped variant...")
         stripped_bytes = strip_exif(stylized)
 
-    # Generate all image variants (AVIF, WebP, progressive JPEG, stripped JPEG)
+    # Generate all image variants (AVIF, WebP, progressive JPEG, and optional stripped JPEG)
     variants: dict[str, bytes] = {}
     if args.variants:
         t = time.perf_counter()
-        print("Generating image variants (AVIF, WebP, progressive, stripped)...")
+        label = "AVIF, WebP, progressive, stripped" if args.strip else "AVIF, WebP, progressive"
+        print(f"Generating image variants ({label})...")
         exif_bytes: bytes | None = None
         try:
             with Image.open(BytesIO(stylized_bytes)) as tmp:
@@ -663,7 +664,11 @@ def main():
                     exif_bytes = exif_obj.tobytes()
         except Exception:
             pass
-        variants = generate_variants(stylized, exif_bytes=exif_bytes)
+        variants = generate_variants(
+            stylized,
+            exif_bytes=exif_bytes,
+            include_stripped=args.strip,
+        )
         record_timing("generate_variants", t)
         print(f"  Generated {len(variants)} variant(s): {', '.join(sorted(variants))}")
 
