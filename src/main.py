@@ -340,13 +340,14 @@ def _exit_already_published(
     sys.exit(1)
 
 
-def _parse_cli_bool(value: str | None) -> bool:
-    """Parse CLI booleans from --flag, --flag=true, or --flag=false."""
-    if value is None:
+def _parse_cli_bool(value: str) -> bool:
+    """Parse an explicit boolean value; argparse handles the bare flag."""
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
         return True
-    if isinstance(value, bool):
-        return value
-    return value.strip().lower() not in {"0", "false", "no", "off", ""}
+    if normalized in {"0", "false", "no", "off", ""}:
+        return False
+    raise argparse.ArgumentTypeError("expected true/false, yes/no, on/off, or 1/0")
 
 
 def _parse_alpha(value: str) -> float:
