@@ -138,10 +138,13 @@ export function entryTimestamp(entry: FeedEntryInput, nowMs: number): number {
   // Strings only: Date.parse converts its argument, and a JSON object such as
   // {"toString": null} cannot be converted, so it threw.
   const raw: unknown = entry.meta.generated_at;
-  // Date.parse can roll an impossible ISO date into the publication window.
-  const datePart = typeof raw === "string" ? /^\d{4}-\d{2}-\d{2}/.exec(raw.trimStart())?.[0] : undefined;
-  if (datePart && !isCalendarDate(datePart)) return Math.min(midnight, nowMs);
-  const generated = typeof raw === "string" ? Date.parse(raw) : NaN;
+  // Require an ISO-dated string (YYYY-MM-DD...) with a real calendar date:
+  // Date.parse accepts non-ISO forms (2026/02/30, 2026-2-30, Feb 30, 2026,
+  // Mon, 30 Feb 2026, +002026-02-30) and rolls impossible dates into the window.
+  if (typeof raw !== "string") return Math.min(midnight, nowMs);
+  const match = /^(\d{4}-\d{2}-\d{2})(?:$|[Tt\s])/.exec(raw.trimStart());
+  if (!match || !isCalendarDate(match[1])) return Math.min(midnight, nowMs);
+  const generated = Date.parse(raw);
   if (
     !Number.isNaN(generated) &&
     generated >= midnight &&
