@@ -139,7 +139,7 @@ export function entryTimestamp(entry: FeedEntryInput, nowMs: number): number {
   // {"toString": null} cannot be converted, so it threw.
   const raw: unknown = entry.meta.generated_at;
   // Date.parse can roll an impossible ISO date into the publication window.
-  const datePart = typeof raw === "string" ? /^\d{4}-\d{2}-\d{2}/.exec(raw)?.[0] : undefined;
+  const datePart = typeof raw === "string" ? /^\d{4}-\d{2}-\d{2}/.exec(raw.trimStart())?.[0] : undefined;
   if (datePart && !isCalendarDate(datePart)) return Math.min(midnight, nowMs);
   const generated = typeof raw === "string" ? Date.parse(raw) : NaN;
   if (
