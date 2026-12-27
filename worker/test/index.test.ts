@@ -234,6 +234,23 @@ describe("negotiateFormat", () => {
     expect(negotiateFormat(trailingDotOne, new URL(trailingDotOne.url))).toBe("webp");
   });
 
+  it("ignores commas and semicolons inside quoted Accept parameters", () => {
+    const quotedComma = makeRequest("/api/2025-01-01", {
+      accept: 'text/html;ext="a,image/avif;q=1", image/jpeg;q=0.5',
+    });
+    expect(negotiateFormat(quotedComma, new URL(quotedComma.url))).toBe("jpeg");
+
+    const quotedSemicolon = makeRequest("/api/2025-01-01", {
+      accept: 'image/avif;q=0;ext="a;q=1;b", image/webp;q=0.5',
+    });
+    expect(negotiateFormat(quotedSemicolon, new URL(quotedSemicolon.url))).toBe("webp");
+
+    const escapedQuote = makeRequest("/api/2025-01-01", {
+      accept: 'image/avif;q=0;ext="a\\";q=1;b", image/webp;q=0.5',
+    });
+    expect(negotiateFormat(escapedQuote, new URL(escapedQuote.url))).toBe("webp");
+  });
+
   it("prefers the format with the higher q, not the one named first in our list", () => {
     const req = makeRequest("/api/2025-01-01", {
       accept: "image/avif;q=0.5, image/jpeg;q=1",
