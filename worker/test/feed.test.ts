@@ -103,8 +103,11 @@ describe("feed helpers", () => {
     expect(new Date(t).toISOString()).toBe("2026-10-24T00:00:00.000Z");
   });
 
-  it("falls back to midnight UTC when an impossible generated_at rolls into the publish date", () => {
-    const entry = { date: "2026-03-02", meta: { generated_at: "2026-02-30T04:00:00Z" } };
+  it.each([
+    "2026-02-30T04:00:00Z",
+    " 2026-02-30 04:00:00 GMT",
+  ])("falls back to midnight UTC when an impossible generated_at rolls into the publish date (%s)", (generated_at) => {
+    const entry = { date: "2026-03-02", meta: { generated_at } };
     expect(entryTimestamp(entry, NOW)).toBe(Date.parse("2026-03-02T00:00:00Z"));
   });
 
