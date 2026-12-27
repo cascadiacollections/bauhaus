@@ -57,8 +57,21 @@ jobs:
         run: |
           sleep 3
           BODY="$RUNNER_TEMP/today.json"
-          CODE=$(curl -s -o "$BODY" -w '%{http_code}' --retry 2 --retry-delay 2 --max-time 10 \
-            "${WORKER_URL}/api/today.json" || echo "000")
+          CODE="000"
+          for attempt in 1 2 3 4; do
+            CODE=$(curl -s -o "$BODY" -w '%{http_code}' --max-time 10 \
+              "${WORKER_URL}/api/today.json" || echo "000")
+            case "$CODE" in
+              200) break ;;
+              000|500|502|503|504)
+                if [ "$attempt" -lt 4 ]; then
+                  echo "::warning::Health check attempt $attempt returned HTTP $CODE; retrying..."
+                  sleep 3
+                fi
+                ;;
+              *) break ;;
+            esac
+          done
           if [ "$CODE" != "200" ]; then
             echo "::error::Health check failed — /api/today.json returned HTTP $CODE: $(head -c 300 "$BODY" 2>/dev/null)"
             if [ "$CODE" = "404" ]; then
