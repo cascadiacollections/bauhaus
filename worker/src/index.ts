@@ -107,10 +107,29 @@ const NEGOTIATED_FORMATS: readonly ImageFormat[] = ["avif", "webp", "jpeg"];
  * they can decode.
  * The first mention wins, so a later duplicate cannot raise a `q=0`.
  */
+function splitOutsideQuotes(value: string, separator: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (quoted && ch === "\\") {
+      i += 1;
+    } else if (ch === '"') {
+      quoted = !quoted;
+    } else if (!quoted && ch === separator) {
+      parts.push(value.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(value.slice(start));
+  return parts;
+}
+
 function explicitAcceptQuality(accept: string, mime: string): number | null {
   let found: number | null = null;
-  for (const part of accept.split(",")) {
-    const [typeRaw, ...params] = part.split(";");
+  for (const part of splitOutsideQuotes(accept, ",")) {
+    const [typeRaw, ...params] = splitOutsideQuotes(part, ";");
     if (typeRaw.trim().toLowerCase() !== mime) continue;
     let q = 1;
     for (const param of params) {
