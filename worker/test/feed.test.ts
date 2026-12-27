@@ -111,6 +111,10 @@ describe("feed helpers", () => {
     "Feb 30, 2026 04:00:00 GMT",
     "Mon, 30 Feb 2026 04:00:00 GMT",
     "+002026-02-30T04:00:00Z",
+    "2026-03-02T24:00:00Z",
+    "2026-03-02T24:00:00+00:00",
+    "2026-03-02 24:00:00Z",
+    "2026-03-02 24:00:00 GMT",
   ])("falls back to midnight UTC when an impossible generated_at rolls into the publish date (%s)", (generated_at) => {
     const entry = { date: "2026-03-02", meta: { generated_at } };
     expect(entryTimestamp(entry, NOW)).toBe(Date.parse("2026-03-02T00:00:00Z"));

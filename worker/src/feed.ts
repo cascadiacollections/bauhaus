@@ -142,8 +142,11 @@ export function entryTimestamp(entry: FeedEntryInput, nowMs: number): number {
   // Date.parse accepts non-ISO forms (2026/02/30, 2026-2-30, Feb 30, 2026,
   // Mon, 30 Feb 2026, +002026-02-30) and rolls impossible dates into the window.
   if (typeof raw !== "string") return Math.min(midnight, nowMs);
-  const match = /^(\d{4}-\d{2}-\d{2})(?:$|[Tt\s])/.exec(raw.trimStart());
+  const trimmed = raw.trimStart();
+  const match = /^(\d{4}-\d{2}-\d{2})(?:$|[Tt\s])/.exec(trimmed);
   if (!match || !isCalendarDate(match[1])) return Math.min(midnight, nowMs);
+  const hour = /^\d{4}-\d{2}-\d{2}[Tt\s](\d{1,2}):/.exec(trimmed)?.[1];
+  if (hour !== undefined && Number(hour) >= 24) return Math.min(midnight, nowMs);
   const generated = Date.parse(raw);
   if (
     !Number.isNaN(generated) &&
