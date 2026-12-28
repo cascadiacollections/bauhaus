@@ -126,6 +126,11 @@ class TestMaxSizeCLIArg:
             args = build_parser().parse_args([])
             assert args.max_size == 1920
 
+    @pytest.mark.parametrize("value", ["", "  "])
+    def test_blank_env_var_uses_default(self, value, monkeypatch):
+        monkeypatch.setenv("MAX_SIZE", value)
+        assert build_parser().parse_args([]).max_size == 1280
+
     def test_cli_flag_overrides_env_var(self):
         """--max-size flag should override MAX_SIZE env var."""
         with patch.dict(os.environ, {"MAX_SIZE": "1920"}):

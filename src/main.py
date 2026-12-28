@@ -470,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Runtime profile for constrained CPUs/RAM "
                              "(default: balanced, env: MEMORY_PROFILE)")
     parser.add_argument("--max-size", type=_parse_max_size,
-                        default=os.environ.get("MAX_SIZE", "1280"),
+                        default=_env_setting("MAX_SIZE", "1280"),
                         help="Max processing resolution in px (default: 1280, env: MAX_SIZE)")
     parser.add_argument("--variants", dest="variants", nargs="?", const=True,
                         default=default_variants, type=_parse_cli_bool,
