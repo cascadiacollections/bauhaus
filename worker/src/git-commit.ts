@@ -204,7 +204,8 @@ function pktLine(line: string): Uint8Array {
 function parsePktLines(buf: Uint8Array): string[] {
   const decoder = new TextDecoder();
   const lines: string[] = [];
-  for (let i = 0; i + 4 <= buf.byteLength; ) {
+  let i = 0;
+  for (; i + 4 <= buf.byteLength; ) {
     const header = decoder.decode(buf.subarray(i, i + 4));
     // Exactly four hex digits. parseInt alone also takes a sign, and a negative
     // length moved the cursor backwards: a body of "0004-004" never terminated.
@@ -221,6 +222,8 @@ function parsePktLines(buf: Uint8Array): string[] {
     lines.push(decoder.decode(buf.subarray(i + 4, i + len)).replace(/\n$/, ""));
     i += len;
   }
+  // A truncated trailing pkt-line header (1-3 bytes) must not be silently dropped.
+  if (i < buf.byteLength) return [decoder.decode(buf).trim()];
   return lines;
 }
 
