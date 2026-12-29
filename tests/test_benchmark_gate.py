@@ -54,6 +54,36 @@ def test_benchmark_gate_fails_when_threshold_exceeded(tmp_path):
     assert "Benchmark gate failed:" in exit_code.stderr
 
 
+@pytest.mark.parametrize(("total", "style_transfer", "max_total", "max_style", "message"), [
+    ("0.3", "0.2", "0.29999999999999999", "1", "exceeded max_total"),
+    ("1", "0.3", "2", "0.29999999999999999", "exceeded max_style_transfer"),
+    ("0.3", "0.30000000000000001", "2", "1", "style_transfer cannot exceed total_sec"),
+])
+def test_benchmark_gate_compares_unrounded_values(
+    tmp_path, total, style_transfer, max_total, max_style, message,
+):
+    metrics = tmp_path / "metrics.json"
+    metrics.write_text(
+        f'{{"total_sec": {total}, "timings_sec": {{"style_transfer": {style_transfer}}}}}',
+        encoding="utf-8",
+    )
+
+    script = Path(__file__).resolve().parents[1] / "src" / "benchmark_gate.py"
+    result = subprocess.run([
+        sys.executable,
+        str(script),
+        "--metrics",
+        str(metrics),
+        "--max-total",
+        max_total,
+        "--max-style-transfer",
+        max_style,
+    ], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 1
+    assert message in result.stderr
+
+
 @pytest.mark.parametrize("payload", [
     {"total_sec": False, "timings_sec": {"style_transfer": 0.8}},
     {"total_sec": 2.5, "timings_sec": {"style_transfer": True}},

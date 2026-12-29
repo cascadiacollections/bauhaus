@@ -8,23 +8,26 @@ from math import isfinite
 from pathlib import Path
 
 
-def parse_threshold(value: str) -> float:
-    threshold = float(value)
+def valid_seconds(value: Decimal) -> bool:
+    # Preserve the finite float range, but use the exact value for comparisons.
+    return value.is_finite() and isfinite(value) and value >= 0
+
+
+def parse_threshold(value: str) -> Decimal:
     try:
-        # Compare the original value because a negative float can underflow to -0.0.
-        if not isfinite(threshold) or Decimal(value) < 0:
-            raise argparse.ArgumentTypeError("must be finite and non-negative")
+        threshold = Decimal(value)
     except InvalidOperation as exc:
         raise argparse.ArgumentTypeError("must be a number") from exc
+    if not valid_seconds(threshold):
+        raise argparse.ArgumentTypeError("must be finite and non-negative")
     return threshold
 
 
-def parse_duration(value: object, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+def parse_duration(value: object, name: str) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
         raise ValueError(f"{name} must be a JSON number")
-    duration = float(value)
-    # Check the decoded decimal before float rounding can hide a negative value.
-    if not isfinite(duration) or value < 0:
+    duration = Decimal(value)
+    if not valid_seconds(duration):
         raise ValueError(f"{name} must be finite and non-negative")
     return duration
 
@@ -44,7 +47,9 @@ def main() -> int:
         return 1
 
     try:
-        payload = json.loads(metrics_path.read_text(encoding="utf-8"), parse_float=Decimal)
+        payload = json.loads(
+            metrics_path.read_text(encoding="utf-8"), parse_float=Decimal, parse_constant=Decimal,
+        )
         total = parse_duration(payload["total_sec"], "total_sec")
         style_transfer = parse_duration(
             payload["timings_sec"]["style_transfer"], "timings_sec.style_transfer",
@@ -59,11 +64,10 @@ def main() -> int:
 
     errors: list[str] = []
     if total > args.max_total:
-        errors.append(f"total_sec {total:.3f} exceeded max_total {args.max_total:.3f}")
+        errors.append(f"total_sec {total} exceeded max_total {args.max_total}")
     if style_transfer > args.max_style_transfer:
         errors.append(
-            f"style_transfer {style_transfer:.3f} exceeded "
-            f"max_style_transfer {args.max_style_transfer:.3f}"
+            f"style_transfer {style_transfer} exceeded max_style_transfer {args.max_style_transfer}"
         )
 
     if errors:
