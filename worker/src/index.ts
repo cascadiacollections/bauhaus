@@ -107,13 +107,13 @@ const NEGOTIATED_FORMATS: readonly ImageFormat[] = ["avif", "webp", "jpeg"];
  * they can decode.
  * The first mention wins, so a later duplicate cannot raise a `q=0`.
  */
-function splitOutsideQuotes(value: string, separator: string): string[] {
+function splitOutsideQuotes(value: string, separator: string, allowEscape = true): string[] {
   const parts: string[] = [];
   let start = 0;
   let quoted = false;
   for (let i = 0; i < value.length; i++) {
     const ch = value[i];
-    if (quoted && ch === "\\") {
+    if (allowEscape && quoted && ch === "\\") {
       i += 1;
     } else if (ch === '"') {
       quoted = !quoted;
@@ -599,11 +599,9 @@ async function headImageObject(
 
 /** Returns true when the If-None-Match header value matches the given ETag. */
 function normalizeEtag(etag: string): string {
-  let value = etag.trim();
-  if (value.startsWith("W/")) {
-    value = value.slice(2).trim();
-  }
-  return value;
+  const value = etag.trim();
+  // RFC 9110 §8.8.3: no whitespace between the weak indicator and opaque-tag.
+  return value.startsWith('W/"') ? value.slice(2) : value;
 }
 
 function etagMatches(ifNoneMatch: string, httpEtag: string | undefined): boolean {
@@ -611,8 +609,8 @@ function etagMatches(ifNoneMatch: string, httpEtag: string | undefined): boolean
   if (!httpEtag) return false;
   const target = normalizeEtag(httpEtag);
   if (!target) return false;
-  return ifNoneMatch
-    .split(",")
+  // RFC 9110 §8.8.3: backslashes are literal inside entity-tags, not escapes.
+  return splitOutsideQuotes(ifNoneMatch, ",", false)
     .some((e) => normalizeEtag(e) === target);
 }
 

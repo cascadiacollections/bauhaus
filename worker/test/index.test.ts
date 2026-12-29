@@ -794,6 +794,63 @@ describe("ETag and conditional requests", () => {
     );
     expect(emptyEtag.status).toBe(200);
   });
+
+  it("handles commas and backslashes inside quoted ETags in If-None-Match", async () => {
+    const commaEtag = '"a,b"';
+    const backslashEtag = '"end\\"';
+    const objects: Record<string, R2ObjectBody> = {
+      [`metadata/${DATE_PATH}.json`]: fakeR2Body({ title: "comma" }, "application/json", commaEtag),
+      [`manifests/${DATE_PATH}.json`]: fakeR2Body({ variants: [] }, "application/json", backslashEtag),
+    };
+    const customEnv = {
+      BUCKET: makeBucket(objects),
+      WEB_VITALS: makeAnalyticsDataset(),
+      WEB_ERRORS: makeAnalyticsDataset(),
+      ALLOWED_ORIGINS: "",
+    };
+
+    const singleComma = await worker.fetch(
+      new Request(`https://example.com/api/${DATE}.json`, {
+        headers: { "If-None-Match": '"a,b"' },
+      }),
+      customEnv,
+    );
+    expect(singleComma.status).toBe(304);
+
+    const listComma = await worker.fetch(
+      new Request(`https://example.com/api/${DATE}.json`, {
+        headers: { "If-None-Match": '"x,y", W/"a,b"' },
+      }),
+      customEnv,
+    );
+    expect(listComma.status).toBe(304);
+
+    // Backslash is literal in RFC 9110 §8.8.3 entity-tags, not a quote escape.
+    const backslashMatch = await worker.fetch(
+      new Request(`https://example.com/api/${DATE}.manifest.json`, {
+        headers: { "If-None-Match": backslashEtag },
+      }),
+      customEnv,
+    );
+    expect(backslashMatch.status).toBe(304);
+
+    const afterBackslash = await worker.fetch(
+      new Request(`https://example.com/api/${DATE}.json`, {
+        headers: { "If-None-Match": '"other\\", "a,b"' },
+      }),
+      customEnv,
+    );
+    expect(afterBackslash.status).toBe(304);
+
+    // RFC 9110 §8.8.3 forbids whitespace between the weak indicator and quote.
+    const spacedWeak = await worker.fetch(
+      new Request(`https://example.com/api/${DATE}.json`, {
+        headers: { "If-None-Match": 'W/ "a,b"' },
+      }),
+      customEnv,
+    );
+    expect(spacedWeak.status).toBe(200);
+  });
 });
 
 // ---------------------------------------------------------------------------
