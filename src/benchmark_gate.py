@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import sys
 from decimal import Decimal, InvalidOperation
 from math import isfinite
@@ -14,6 +15,10 @@ def valid_seconds(value: Decimal) -> bool:
 
 
 def parse_threshold(value: str) -> Decimal:
+    # Decimal silently drops even misplaced underscores. Keep the old CLI
+    # syntax: an underscore may separate two digits, but cannot touch anything else.
+    if re.search(r"(?<!\d)_|_(?!\d)", value):
+        raise argparse.ArgumentTypeError("must be a number")
     try:
         threshold = Decimal(value)
     except InvalidOperation as exc:
