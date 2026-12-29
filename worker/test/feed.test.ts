@@ -84,6 +84,12 @@ describe("feed helpers", () => {
     expect(escapeXml(`a&b<c>d"e'f\u0001g`)).toBe("a&amp;b&lt;c&gt;d&quot;e&apos;fg");
   });
 
+  it("drops unpaired surrogates but preserves supplementary characters", () => {
+    const entry = { date: "2026-10-24", meta: { title: "\ud800" } };
+    expect(entryTitle(entry)).toBe("Bauhaus for 2026-10-24");
+    expect(escapeXml("\udc00🎨\ud800")).toBe("🎨");
+  });
+
   it("canonicalizes the origin to https", () => {
     expect(canonicalOrigin(new URL("http://bauhaus.example/api/feed.atom"))).toBe("https://bauhaus.example");
   });

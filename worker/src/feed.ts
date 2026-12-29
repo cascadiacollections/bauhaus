@@ -24,7 +24,7 @@ export const FEED_ENTRY_LIMIT = 30;
  * from the date list alone, before any metadata is read) changes with it and
  * readers re-fetch instead of keeping the old rendering forever.
  */
-export const FEED_VERSION = "3";
+export const FEED_VERSION = "4";
 
 /** Short and identifiable in a reader's sidebar; free of & < > on purpose. */
 export const FEED_TITLE = "Bauhaus — daily stylized art";
@@ -71,7 +71,7 @@ export interface FeedEntryInput {
 
 // Characters XML 1.0 forbids outright. Metadata comes from museum APIs, and a
 // single stray control character makes the whole document unparseable.
-const INVALID_XML_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;
+const INVALID_XML_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/gu;
 
 /** Escapes text for XML element content and double-quoted attributes. */
 export function escapeXml(value: string): string {

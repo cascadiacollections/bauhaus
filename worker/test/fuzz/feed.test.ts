@@ -35,7 +35,8 @@ function onTheWire(text: string): string {
 }
 
 /** XML 1.0 cannot carry these at all, so the renderer is expected to drop them. */
-const stripUnrepresentable = (text: string) => text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, "");
+const stripUnrepresentable = (text: string) =>
+  text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/gu, "");
 
 /** How a metadata string should read once it has been through the feed. */
 const delivered = (text: string) => onTheWire(stripUnrepresentable(text));
