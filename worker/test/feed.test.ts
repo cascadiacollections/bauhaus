@@ -362,6 +362,18 @@ describe("GET /api/feed.atom", () => {
     expect(parseHttpDate("Friday, 31-Dec-76 00:00:00 GMT", NOW)).toBe(Date.UTC(1976, 11, 31));
   });
 
+  it("clamps the RFC 850 50-year cutoff on leap days instead of rolling into March", () => {
+    const leapDay = Date.UTC(2028, 1, 29, 0, 0, 0);
+    expect(parseHttpDate("Monday, 28-Feb-78 00:00:00 GMT", leapDay)).toBe(Date.UTC(2078, 1, 28));
+    expect(parseHttpDate("Monday, 28-Feb-78 00:00:01 GMT", leapDay)).toBe(Date.UTC(1978, 1, 28, 0, 0, 1));
+    expect(parseHttpDate("Tuesday, 01-Mar-78 00:00:00 GMT", leapDay)).toBe(Date.UTC(1978, 2, 1));
+  });
+
+  it("falls back to the previous century when an RFC 850 leap day does not exist in the candidate century", () => {
+    expect(parseHttpDate("Tuesday, 29-Feb-00 00:00:00 GMT", Date.UTC(2050, 2, 1))).toBe(Date.UTC(2000, 1, 29));
+    expect(parseHttpDate("Tuesday, 29-Feb-00 00:00:00 GMT", Date.UTC(2051, 0, 1))).toBe(Date.UTC(2000, 1, 29));
+  });
+
   it("accepts all three HTTP-date formats in If-Modified-Since", async () => {
     for (const value of ["Sun, 25 Oct 2026 00:00:00 GMT", "Sunday, 25-Oct-26 00:00:00 GMT", "Sun Oct 25 00:00:00 2026"]) {
       const { env } = feedEnv(metasFor(["2026-10-24"]));
