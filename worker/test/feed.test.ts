@@ -122,6 +122,24 @@ describe("feed helpers", () => {
     expect(entryTimestamp(entry, NOW)).toBe(Date.parse("2026-03-02T00:00:00Z"));
   });
 
+  it.each([
+    "2026-10-24 04:00:00-40:00",
+    "2026-10-24 04:00:00+24:00",
+    "2026-10-24 04:00:00+05:60",
+    "2026-10-24 04:00:00 GMT-2500",
+    "2026-10-24 04:00:00 UTC-2500",
+    "2026-10-24 04:00:00 GMT",
+    "2026-10-24 04:00:00",
+  ])("falls back to midnight UTC when generated_at uses a non-ISO offset or lacks a timezone (%s)", (generated_at) => {
+    const entry = { date: "2026-10-24", meta: { generated_at } };
+    expect(entryTimestamp(entry, NOW)).toBe(Date.parse("2026-10-24T00:00:00Z"));
+  });
+
+  it("accepts valid space-separated ISO 8601 generated_at with explicit offset", () => {
+    const entry = { date: "2026-10-24", meta: { generated_at: "2026-10-24 09:30:00+05:30" } };
+    expect(entryTimestamp(entry, NOW)).toBe(Date.parse("2026-10-24T04:00:00Z"));
+  });
+
   it("never returns a time in the future", () => {
     const entry = { date: "2026-10-25", meta: meta("2026-10-25", { generated_at: "2026-10-25T23:00:00Z" }) };
     expect(entryTimestamp(entry, NOW)).toBe(Date.parse("2026-10-25T00:00:00Z"));

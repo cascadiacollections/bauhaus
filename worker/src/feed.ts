@@ -122,6 +122,22 @@ function rfc3339(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+const GENERATED_AT_PATTERN =
+  /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?(?:Z|([+-])(\d{2}):?(\d{2})))?$/i;
+
+function parseGeneratedAt(raw: string): number {
+  const match = GENERATED_AT_PATTERN.exec(raw.trim());
+  if (!match || !isCalendarDate(match[1])) return NaN;
+  if (match[2] === undefined) return Date.parse(`${match[1]}T00:00:00Z`);
+  const hour = Number(match[2]);
+  const minute = Number(match[3]);
+  const second = Number(match[4] ?? 0);
+  if (hour > 23 || minute > 59 || second > 59) return NaN;
+  if (match[6] !== undefined && (Number(match[7]) > 23 || Number(match[8]) > 59)) return NaN;
+  const tz = match[6] === undefined ? "Z" : `${match[6]}${match[7]}:${match[8]}`;
+  return Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4] ?? "00"}${match[5] ?? ""}${tz}`);
+}
+
 /**
  * The moment an entry was published, in epoch ms.
  *
@@ -138,13 +154,12 @@ export function entryTimestamp(entry: FeedEntryInput, nowMs: number): number {
   // Strings only: Date.parse converts its argument, and a JSON object such as
   // {"toString": null} cannot be converted, so it threw.
   const raw: unknown = entry.meta.generated_at;
-  // Require an ISO-dated string (YYYY-MM-DD...) with a real calendar date:
-  // Date.parse accepts non-ISO forms (2026/02/30, 2026-2-30, Feb 30, 2026,
-  // Mon, 30 Feb 2026, +002026-02-30) and rolls impossible dates into the window.
+  // Require a strict ISO 8601 date-time with a real calendar date and valid
+  // timezone offset: V8's Date.parse accepts non-ISO dates (2026/02/30,
+  // 2026-2-30, Feb 30, 2026, +002026-02-30) and space-separated timestamps with
+  // impossible offsets (2026-10-24 04:00:00-40:00) or no timezone at all.
   if (typeof raw !== "string") return Math.min(midnight, nowMs);
-  const match = /^(\d{4}-\d{2}-\d{2})(?:$|[Tt\s])/.exec(raw.trimStart());
-  if (!match || !isCalendarDate(match[1])) return Math.min(midnight, nowMs);
-  const generated = Date.parse(raw);
+  const generated = parseGeneratedAt(raw);
   if (
     !Number.isNaN(generated) &&
     generated >= midnight &&
