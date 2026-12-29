@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 
-def test_benchmark_gate_passes_when_within_threshold(tmp_path):
+@pytest.mark.parametrize("max_total", ["3.0", "3_0e-1"])
+def test_benchmark_gate_passes_when_within_threshold(tmp_path, max_total):
     metrics = tmp_path / "metrics.json"
     metrics.write_text(json.dumps({
         "total_sec": 2.5,
@@ -22,7 +23,7 @@ def test_benchmark_gate_passes_when_within_threshold(tmp_path):
         "--metrics",
         str(metrics),
         "--max-total",
-        "3.0",
+        max_total,
         "--max-style-transfer",
         "1.0",
     ], capture_output=True, text=True, check=False)
@@ -143,8 +144,16 @@ def test_benchmark_gate_rejects_negative_timings_that_underflow(tmp_path, total,
 
 
 @pytest.mark.parametrize("option", ["--max-total", "--max-style-transfer"])
-@pytest.mark.parametrize("threshold", ["nan", "inf", "-1", "-1e-400"])
-def test_benchmark_gate_rejects_invalid_thresholds(tmp_path, option, threshold):
+@pytest.mark.parametrize(("threshold", "diagnostic"), [
+    ("nan", "must be finite and non-negative"),
+    ("inf", "must be finite and non-negative"),
+    ("-1", "must be finite and non-negative"),
+    ("-1e-400", "must be finite and non-negative"),
+    ("_10", "must be a number"),
+    ("1__0", "must be a number"),
+    ("10_", "must be a number"),
+])
+def test_benchmark_gate_rejects_invalid_thresholds(tmp_path, option, threshold, diagnostic):
     metrics = tmp_path / "metrics.json"
     metrics.write_text(json.dumps({
         "total_sec": 4.0,
@@ -164,7 +173,7 @@ def test_benchmark_gate_rejects_invalid_thresholds(tmp_path, option, threshold):
     ], capture_output=True, text=True, check=False)
 
     assert result.returncode == 2
-    assert f"argument {option}: must be finite and non-negative" in result.stderr
+    assert f"argument {option}: {diagnostic}" in result.stderr
 
 
 def test_benchmark_gate_reports_missing_file(tmp_path):
