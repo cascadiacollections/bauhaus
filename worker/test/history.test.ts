@@ -123,6 +123,8 @@ describe("commitFiles", () => {
     ["a negative length after a real line", "000eunpack ok\n-00e"],
     ["a length shorter than its own header", "00010002000300040003"],
     ["a length that is not four hex digits", "0x08abcd"],
+    ["a truncated pkt-line", "000eunpack ok\n00ffok refs/heads/main\n"],
+    ["a pkt-line one byte short", "000eunpack ok\n0018ok refs/heads/main\n"],
   ])("rejects a receive-pack response with %s instead of looping on it", async (_name, body) => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
     const { handle } = makeArtifacts();

@@ -216,6 +216,8 @@ function parsePktLines(buf: Uint8Array): string[] {
       i += 4;
       continue;
     }
+    // A truncated pkt-line must not be silently clamped and accepted as complete.
+    if (i + len > buf.byteLength) return [decoder.decode(buf).trim()];
     lines.push(decoder.decode(buf.subarray(i + 4, i + len)).replace(/\n$/, ""));
     i += len;
   }
