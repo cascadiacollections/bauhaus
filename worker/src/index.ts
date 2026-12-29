@@ -888,10 +888,23 @@ export function parseHttpDate(value: string, nowMs: number = Date.now()): number
   } else if ((m = RFC850_DATE.exec(value))) {
     [, day, month, , hh, mm, ss] = m;
     const cutoff = new Date(nowMs);
+    const cutoffMonth = cutoff.getUTCMonth();
     cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50);
+    // Avoid rolling Feb 29 forward into Mar 1 in non-leap years.
+    if (cutoff.getUTCMonth() !== cutoffMonth) cutoff.setUTCDate(0);
     year = Math.floor(cutoff.getUTCFullYear() / 100) * 100 + Number(m[3]);
-    const candidate = Date.UTC(year, MONTHS.indexOf(month), Number(day), Number(hh), Number(mm), Number(ss));
-    if (candidate > cutoff.getTime()) year -= 100;
+    const candidateMonth = MONTHS.indexOf(month);
+    const candidateDay = Number(day);
+    const candidate = Date.UTC(year, candidateMonth, candidateDay, Number(hh), Number(mm), Number(ss));
+    const rolled = new Date(candidate);
+    if (
+      candidate > cutoff.getTime() ||
+      rolled.getUTCFullYear() !== year ||
+      rolled.getUTCMonth() !== candidateMonth ||
+      rolled.getUTCDate() !== candidateDay
+    ) {
+      year -= 100;
+    }
   } else if ((m = ASCTIME_DATE.exec(value))) {
     [, month, day, hh, mm, ss] = m;
     year = Number(m[6]);
