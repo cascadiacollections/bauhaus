@@ -136,7 +136,11 @@ function explicitAcceptQuality(accept: string, mime: string): number | null {
       const match = /^\s*q\s*=\s*([0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*$/i.exec(param);
       if (!match) continue;
       const parsed = Number(match[1]);
-      if (Number.isFinite(parsed)) q = Math.min(1, Math.max(0, parsed));
+      if (Number.isFinite(parsed)) {
+        q = Math.min(1, Math.max(0, parsed));
+        // RFC 9110 §12.4.2: parameters after the weight are accept-ext, not weights.
+        break;
+      }
     }
     if (found === null) found = q;
   }

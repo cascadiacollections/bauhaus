@@ -251,6 +251,18 @@ describe("negotiateFormat", () => {
     expect(negotiateFormat(escapedQuote, new URL(escapedQuote.url))).toBe("webp");
   });
 
+  it("uses the first q parameter and ignores later q accept-ext parameters", () => {
+    const excludedThenExt = makeRequest("/api/2025-01-01", {
+      accept: "image/avif;q=0;q=1, image/webp;q=0.5",
+    });
+    expect(negotiateFormat(excludedThenExt, new URL(excludedThenExt.url))).toBe("webp");
+
+    const lowerThenHigherExt = makeRequest("/api/2025-01-01", {
+      accept: "image/avif;q=0.2;q=1, image/webp;q=0.5",
+    });
+    expect(negotiateFormat(lowerThenHigherExt, new URL(lowerThenHigherExt.url))).toBe("webp");
+  });
+
   it("prefers the format with the higher q, not the one named first in our list", () => {
     const req = makeRequest("/api/2025-01-01", {
       accept: "image/avif;q=0.5, image/jpeg;q=1",
