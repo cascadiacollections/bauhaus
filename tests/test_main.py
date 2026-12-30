@@ -199,12 +199,24 @@ class TestEnvironmentDefaults:
         monkeypatch.setenv("GENERATE_VARIANTS", value)
         assert build_parser().parse_args([]).variants is expected
 
+    @pytest.mark.parametrize(("configured", "expected"), [
+        (None, True), ("true", True), ("false", False),
+    ])
+    def test_balanced_override_respects_variant_defaults(self, monkeypatch, configured, expected):
+        monkeypatch.setenv("MEMORY_PROFILE", "low-memory")
+        if configured is not None:
+            monkeypatch.setenv("GENERATE_VARIANTS", configured)
+        args = build_parser().parse_args(["--memory-profile", "balanced"])
+        _, variants = resolve_runtime_profile(args.max_size, args.memory_profile, args.variants)
+        assert variants is expected
+
     def test_low_memory_turns_variants_off(self, monkeypatch):
         monkeypatch.setenv("MEMORY_PROFILE", "low-memory")
         monkeypatch.setenv("GENERATE_VARIANTS", "true")
         args = build_parser().parse_args([])
         assert args.memory_profile == "low-memory"
-        assert args.variants is False
+        _, variants = resolve_runtime_profile(args.max_size, args.memory_profile, args.variants)
+        assert variants is False
 
 
 # --- Variant generation ---

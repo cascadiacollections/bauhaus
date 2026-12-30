@@ -460,9 +460,8 @@ def build_parser() -> argparse.ArgumentParser:
     # Left as strings: argparse runs a string default through `type` when the
     # flag is absent, so bad values are rejected but a flag still overrides them.
     memory_profile = _env_setting("MEMORY_PROFILE", "balanced")
+    # Apply profile limits in resolve_runtime_profile after CLI overrides.
     default_variants = _env_setting("GENERATE_VARIANTS", "true")
-    if memory_profile == "low-memory":
-        default_variants = "false"
 
     parser.add_argument("--memory-profile", choices=MEMORY_PROFILES,
                         type=_parse_memory_profile,
