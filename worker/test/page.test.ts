@@ -315,6 +315,22 @@ describe("GET /", () => {
     expect(textOf(one(parsePage(await blank.text()), "h1"))).toBe("Austrian Soldiers");
   });
 
+  it("distinguishes an invalid date from an empty archive", async () => {
+    serve(new Map());
+    const invalid = await get("/?date=2026-02-30");
+    expect(invalid.status).toBe(400);
+    const page = parsePage(await invalid.text());
+    expect(textOf(one(page, "h1"))).toBe("That isn't a date");
+    expect(byName(page, "nav")).toHaveLength(0);
+    expect(byName(page, "p").map(textOf)).toContain("Give a date in YYYY-MM-DD form.");
+
+    for (const target of ["/", "/?date=", `/?date=${NEWEST}`]) {
+      const empty = await get(target);
+      expect(empty.status).toBe(404);
+      expect(textOf(one(parsePage(await empty.text()), "h1"))).toBe("No artwork yet");
+    }
+  });
+
   it("answers a day that was never published with a 404 page, without reading any metadata", async () => {
     const upstream = await serveArchive();
     const res = await get(`/?date=${GAP}`);
