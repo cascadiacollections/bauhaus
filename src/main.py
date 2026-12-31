@@ -487,8 +487,9 @@ def main():
     run_started = time.perf_counter()
     timings: dict[str, float] = {}
 
+    # Keep full precision in metrics used for benchmark threshold comparisons.
     def record_timing(name: str, started_at: float) -> None:
-        timings[name] = round(time.perf_counter() - started_at, 3)
+        timings[name] = time.perf_counter() - started_at
 
     def emit_metrics(
         args: argparse.Namespace,
@@ -511,7 +512,7 @@ def main():
             "max_size": args.max_size,
             "variants_enabled": args.variants,
             "timings_sec": timings,
-            "total_sec": round(time.perf_counter() - run_started, 3),
+            "total_sec": time.perf_counter() - run_started,
             "peak_rss_mb": _max_rss_mb(),
             "variants_count": variants_count,
             "uploaded_objects": uploaded_count,

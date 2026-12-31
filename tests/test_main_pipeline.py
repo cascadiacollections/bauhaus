@@ -7,10 +7,13 @@ tests patch the expensive leaves (network, model, GitHub publishing) and assert 
 does with them.
 """
 
+import json
 import os
 import sys
 from datetime import date
 from io import BytesIO
+from itertools import count
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -193,6 +196,22 @@ class TestMainOrchestration:
         assert h.upload.call_count == 0
         assert (tmp_path / "stylized.jpg").exists()
         assert (tmp_path / "metadata.json").exists()
+
+    def test_benchmark_metrics_keep_submillisecond_precision(self, tmp_path):
+        metrics = tmp_path / "metrics.json"
+        tick_seconds = 0.0012345
+        ticks = count()
+        clock = SimpleNamespace(perf_counter=lambda: next(ticks) * tick_seconds)
+        with (
+            _Harness(["--dry-run", "--no-score", "--metrics-out", str(metrics)]),
+            patch.object(main_mod, "OUTPUT_DIR", tmp_path),
+            patch.object(main_mod, "time", clock),
+        ):
+            main_mod.main()
+
+        payload = json.loads(metrics.read_text(encoding="utf-8"))
+        assert payload["timings_sec"]["style_transfer"] == pytest.approx(tick_seconds)
+        assert payload["total_sec"] == pytest.approx((next(ticks) - 1) * tick_seconds)
 
     def test_overwrite_flag_is_plumbed_through(self):
         with _Harness(["--overwrite"]) as h:
