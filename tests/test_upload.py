@@ -278,6 +278,13 @@ class TestDatesSnapshot:
         run_upload(fake)
         assert dates_json(fake) == ["2026-01-02", "2025-12-30"]
 
+    def test_ignores_invalid_calendar_date_art_tags(self, fake):
+        fake.add_day("2025-12-30", ["2025-12-30", "2025-12-29"])
+        bogus = fake.add_release("art-2025-12-32")
+        fake.add_asset(bogus, "dates.json", b'{"dates": ["2025-12-32", "1999-01-01"]}')
+        run_upload(fake)
+        assert dates_json(fake) == ["2026-01-02", "2025-12-30", "2025-12-29"]
+
     def test_previous_release_found_across_pages(self):
         fake = FakeGitHub(page_size=2)
         fake.add_day("2025-12-01", ["2025-12-01"])

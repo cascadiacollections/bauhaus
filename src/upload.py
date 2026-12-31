@@ -523,7 +523,7 @@ def _published_day_releases(releases: list[dict]) -> dict[str, dict]:
     days: dict[str, dict] = {}
     for release in releases:
         match = DAY_TAG_RE.match(release.get("tag_name") or "")
-        if match and not release.get("draft"):
+        if match and not release.get("draft") and _is_day(match.group(1)):
             days[match.group(1)] = release
     return days
 
