@@ -414,6 +414,34 @@ class TestWriteOnceGuard:
         assert keys["original"] == "originals/2026/01/02.jpg"
         assert fake.release_by_tag(TAG) is not None
 
+    @pytest.mark.parametrize("error", [requests.ConnectionError, requests.Timeout])
+    def test_publish_that_landed_despite_a_lost_response_counts_as_success(self, fake, error):
+        client = make_github_client(fake)
+        real_publish = client.publish_release
+
+        def publish_then_lose_response(release):
+            real_publish(release)
+            raise error("no response")
+
+        client.publish_release = publish_then_lose_response
+        with patch("upload._get_client", side_effect=lambda repo=None: client):
+            keys = upload(b"o", b"s", {"title": "T"}, today=DAY)
+        assert keys["original"] == "originals/2026/01/02.jpg"
+        assert fake.release_by_tag(TAG) is not None
+
+    def test_publish_that_never_arrived_raises_and_leaves_the_draft(self, fake):
+        client = make_github_client(fake)
+
+        def time_out(release):
+            raise requests.Timeout("no response")
+
+        client.publish_release = time_out
+        with patch("upload._get_client", side_effect=lambda repo=None: client), \
+             pytest.raises(requests.Timeout):
+            upload(b"o", b"s", {"title": "T"}, today=DAY)
+        assert fake.release_by_tag(TAG) is None
+        assert fake.release_by_tag(TAG, draft=True) is not None
+
     def test_non_404_lookup_error_propagates(self, fake):
         """A 401 answers nothing; it must not read as "free to publish"."""
         fake.faults[("GET", "releases")] = [401]

@@ -654,8 +654,9 @@ def upload(
 
     try:
         client.publish_release(draft)
-    except GitHubAPIError:
-        # The publish may have landed despite the error, or someone else's
+    except (GitHubAPIError, requests.RequestException):
+        # The publish may have landed despite the error (or with its response
+        # lost to a timeout or dropped connection), or someone else's
         # release may own the tag now. Only ever delete our draft if it is
         # still a draft — deleting a published immutable release burns the tag.
         current = client.get_release(tag)
