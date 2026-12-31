@@ -337,7 +337,8 @@ class TestBuildManifest:
             self._metadata(), 200, 100, len(stylized_bytes), variants, "2025-07-14",
         )
         urls = {v["format"]: v["url"] for v in manifest["variants"]}
-        assert urls["jpeg"] == "/api/2025-07-14"
+        # Each URL must request its declared format, even if Accept prefers WebP.
+        assert urls["jpeg"] == "/api/2025-07-14?format=jpeg"
         assert urls["webp"] == "/api/2025-07-14?format=webp"
 
     def test_size_bytes(self):
