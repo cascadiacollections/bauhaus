@@ -198,7 +198,7 @@ def build_manifest(
             "format": "jpeg",
             "width": width,
             "height": height,
-            "url": f"/api/{date_str}",
+            "url": f"/api/{date_str}?format=jpeg",
             "size_bytes": stylized_size,
         },
     ]
