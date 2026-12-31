@@ -309,7 +309,7 @@ export function renderMissingPage(
     body = "Nothing has been published yet. A new image is generated every day at 04:00 UTC.";
   } else if (reason === "invalid") {
     heading = "That isn't a date";
-    body = "Pick a day below, or give one in YYYY-MM-DD form.";
+    body = position ? "Pick a day above, or give one in YYYY-MM-DD form." : "Give a date in YYYY-MM-DD form.";
   } else {
     heading = `No artwork for ${longDate(requested!)}`;
     body = position

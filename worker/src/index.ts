@@ -1059,8 +1059,7 @@ const PAGE_CACHE = "public, no-cache";
  */
 async function servePage(request: Request, bucket: R2Bucket, url: URL, isHead: boolean): Promise<Response> {
   const { dates } = await listPublishedDates(bucket);
-  // An empty ?date= (a form submitted without a value) means the newest day.
-  const date = url.searchParams.get("date") || dates[dates.length - 1];
+  const requested = url.searchParams.get("date");
 
   const csp = await pageCsp();
   const html = (status: number, body: string, extra: Record<string, string> = {}): Response =>
@@ -1076,11 +1075,13 @@ async function servePage(request: Request, bucket: R2Bucket, url: URL, isHead: b
       },
     });
 
-  if (dates.length === 0) return html(404, renderMissingPage(null, null, "empty"));
-  if (!isCalendarDate(date)) {
-    const bounds = { oldest: dates[0], newest: dates[dates.length - 1] };
+  if (requested && !isCalendarDate(requested)) {
+    const bounds = dates.length > 0 ? { oldest: dates[0], newest: dates[dates.length - 1] } : null;
     return html(400, renderMissingPage(null, bounds, "invalid"));
   }
+  if (dates.length === 0) return html(404, renderMissingPage(null, null, "empty"));
+  // An empty ?date= (a form submitted without a value) means the newest day.
+  const date = requested || dates[dates.length - 1];
   const position = archivePosition(dates, date)!;
   if (!dates.includes(date)) return html(404, renderMissingPage(date, position, "missing"));
 
