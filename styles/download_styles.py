@@ -19,6 +19,7 @@ import json
 import sys
 from http.client import HTTPException
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -71,9 +72,13 @@ def download_styles(styles_dir: Path = STYLES_DIR, force: bool = False) -> list[
 
         print(f"  downloading: {filename}")
         try:
-            _fetch_to(url, dest)
+            # Stage beside the final file so a failed refresh leaves it intact
+            # and a successful one can replace it atomically.
+            with TemporaryDirectory(dir=dest.parent, prefix=".style-download-") as staging:
+                staged = Path(staging) / dest.name
+                _fetch_to(url, staged)
+                staged.replace(dest)
         except (URLError, OSError, HTTPException, ValueError) as exc:
-            dest.unlink(missing_ok=True)  # remove partial download
             print(f"  FAILED: {filename} ({exc})", file=sys.stderr)
             failed.append(filename)
 

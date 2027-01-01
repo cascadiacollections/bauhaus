@@ -63,14 +63,39 @@ def test_short_body_raises(tmp_path, short_url):
         ds._fetch_to(short_url, tmp_path / "style.jpg")
 
 
-def test_short_body_is_reported_and_not_kept(tmp_path, short_url, monkeypatch):
+@pytest.mark.parametrize("existing", [None, b"previous style image"])
+def test_short_body_is_reported_without_replacing_existing(tmp_path, short_url, monkeypatch, existing):
     manifest = tmp_path / "styles.json"
     manifest.write_text(json.dumps([{"filename": "style.jpg", "download_url": short_url}]))
     monkeypatch.setattr(ds, "MANIFEST", manifest)
     styles_dir = tmp_path / "styles"
     styles_dir.mkdir()
+    dest = styles_dir / "style.jpg"
+    if existing is not None:
+        dest.write_bytes(existing)
 
-    failed = ds.download_styles(styles_dir)
+    failed = ds.download_styles(styles_dir, force=existing is not None)
 
     assert failed == ["style.jpg"]
-    assert not (styles_dir / "style.jpg").exists()
+    assert list(styles_dir.iterdir()) == ([] if existing is None else [dest])
+    if existing is not None:
+        assert dest.read_bytes() == existing
+
+
+def test_successful_forced_download_replaces_existing(tmp_path, monkeypatch):
+    manifest = tmp_path / "styles.json"
+    manifest.write_text(json.dumps([{"filename": "style.jpg", "download_url": "https://example.invalid/style.jpg"}]))
+    monkeypatch.setattr(ds, "MANIFEST", manifest)
+    styles_dir = tmp_path / "styles"
+    styles_dir.mkdir()
+    dest = styles_dir / "style.jpg"
+    dest.write_bytes(b"previous style image")
+
+    def fetch_to(_url, output):
+        output.write_bytes(b"new style image")
+        assert dest.read_bytes() == b"previous style image"
+
+    monkeypatch.setattr(ds, "_fetch_to", fetch_to)
+    assert ds.download_styles(styles_dir, force=True) == []
+    assert dest.read_bytes() == b"new style image"
+    assert list(styles_dir.iterdir()) == [dest]
