@@ -256,7 +256,7 @@ def build_variants(
             "format": "image/jpeg",
             "width": stylized_img.width,
             "height": stylized_img.height,
-            "url": f"/api/{today_str}",
+            "url": f"/api/{today_str}?format=jpeg",
             "size_bytes": len(stylized_bytes),
         },
         {
