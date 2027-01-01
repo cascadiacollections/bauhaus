@@ -72,16 +72,14 @@ def sharpness_score(image: Image.Image) -> float:
         # max(1, ...): a 2000x3 image scales to height 0, and resize() raises.
         img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
 
-    edges = img.filter(ImageFilter.FIND_EDGES)
-
-    # Crop 2px border to avoid convolution boundary artifacts
-    ew, eh = edges.size
-    if ew > 4 and eh > 4:
-        edges = edges.crop((2, 2, ew - 2, eh - 2))
+    # Exclude the 2px border to avoid convolution boundary artifacts. If
+    # nothing remains after the crop, there is no interior to score.
+    ew, eh = img.size
+    if ew <= 4 or eh <= 4:
+        return 0.0
+    edges = img.filter(ImageFilter.FIND_EDGES).crop((2, 2, ew - 2, eh - 2))
 
     arr = np.asarray(edges, dtype=np.float32)
-    if arr.size == 0:
-        return 0.0
     return float(arr.var())
 
 
