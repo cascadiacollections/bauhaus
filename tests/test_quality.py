@@ -60,6 +60,11 @@ class TestSharpnessScore:
         score = sharpness_score(img)
         assert score < MIN_SHARPNESS
 
+    @pytest.mark.parametrize("size", [(4, 64), (64, 4), (2000, 16)])
+    def test_flat_image_without_interior_has_zero_sharpness(self, size):
+        img = _solid_image((128, 128, 128), size)
+        assert sharpness_score(img) == 0.0
+
     def test_sharp_image_high_sharpness(self):
         img = _sharp_image()
         score = sharpness_score(img)
