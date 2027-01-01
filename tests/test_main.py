@@ -413,7 +413,8 @@ class TestBuildVariants:
         assert v["format"] == "image/jpeg"
         assert v["width"] == 1920
         assert v["height"] == 1080
-        assert v["url"] == "/api/2025-07-14"
+        # The declared MIME type and byte count describe the baseline JPEG.
+        assert v["url"] == "/api/2025-07-14?format=jpeg"
         assert v["size_bytes"] == 500
 
     def test_original_variant_fields(self):
@@ -431,7 +432,7 @@ class TestBuildVariants:
     def test_url_uses_provided_date(self):
         img = self._make_image(100, 100)
         variants = build_variants(img, b"x", img, b"y", "2026-01-01")
-        assert variants[0]["url"] == "/api/2026-01-01"
+        assert variants[0]["url"] == "/api/2026-01-01?format=jpeg"
         assert variants[1]["url"] == "/api/2026-01-01/original"
 
 
