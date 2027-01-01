@@ -16,8 +16,8 @@ so re-running is cheap and safe.
 
 import argparse
 import json
-import shutil
 import sys
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -36,7 +36,15 @@ def _fetch_to(url: str, dest: Path) -> None:
     """Stream *url* to *dest*, identifying ourselves like src/fetch.py does."""
     request = Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310 — manifest URL
     with urlopen(request, timeout=TIMEOUT_SEC) as response, dest.open("wb") as fh:  # noqa: S310
-        shutil.copyfileobj(response, fh)
+        written = 0
+        while chunk := response.read(1 << 16):
+            fh.write(chunk)
+            written += len(chunk)
+        # read() returns b"" on a short body as if it were the end, so compare
+        # with the declared length: a cut-short file must not count as downloaded.
+        declared = response.headers.get("Content-Length", "")
+        if declared.isascii() and declared.isdigit() and written != int(declared):
+            raise OSError(f"truncated download: got {written} of {declared} bytes")
 
 
 def download_styles(styles_dir: Path = STYLES_DIR, force: bool = False) -> list[str]:
@@ -64,7 +72,7 @@ def download_styles(styles_dir: Path = STYLES_DIR, force: bool = False) -> list[
         print(f"  downloading: {filename}")
         try:
             _fetch_to(url, dest)
-        except (URLError, OSError) as exc:
+        except (URLError, OSError, HTTPException, ValueError) as exc:
             dest.unlink(missing_ok=True)  # remove partial download
             print(f"  FAILED: {filename} ({exc})", file=sys.stderr)
             failed.append(filename)
