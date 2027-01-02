@@ -181,6 +181,14 @@ def embed_exif(image: Image.Image, metadata: dict, progressive: bool = False) ->
     return buf.getvalue()
 
 
+_VARIANT_FORMATS = {
+    "avif": ("avif", "format=avif"),
+    "webp": ("webp", "format=webp"),
+    "progressive.jpg": ("progressive-jpeg", "progressive=true"),
+    "stripped.jpg": ("stripped-jpeg", "strip=true"),
+}
+
+
 def build_manifest(
     metadata: dict,
     width: int,
@@ -203,19 +211,13 @@ def build_manifest(
         },
     ]
 
-    _FMT = {
-        "avif": ("avif", f"/api/{date_str}?format=avif"),
-        "webp": ("webp", f"/api/{date_str}?format=webp"),
-        "progressive.jpg": ("progressive-jpeg", f"/api/{date_str}?progressive=true"),
-        "stripped.jpg": ("stripped-jpeg", f"/api/{date_str}?strip=true"),
-    }
-    for suffix, (fmt, url) in _FMT.items():
+    for suffix, (fmt, query) in _VARIANT_FORMATS.items():
         if suffix in variants:
             items.append({
                 "format": fmt,
                 "width": width,
                 "height": height,
-                "url": url,
+                "url": f"/api/{date_str}?{query}",
                 "size_bytes": len(variants[suffix]),
             })
 
@@ -783,15 +785,15 @@ def main():
         print(f"  Metadata:  {metadata_path}")
         print(f"  Manifest:  {manifest_path}")
 
-        for suffix, data in sorted(variants.items()):
+        # Dry runs reuse OUTPUT_DIR. Keep only the managed image variants
+        # listed in this run's manifest, leaving unrelated files alone.
+        for suffix in sorted(_VARIANT_FORMATS):
             variant_path = OUTPUT_DIR / f"stylized.{suffix}"
-            variant_path.write_bytes(data)
+            if suffix not in published_variants:
+                variant_path.unlink(missing_ok=True)
+                continue
+            variant_path.write_bytes(published_variants[suffix])
             print(f"  Variant:   {variant_path}")
-
-        if stripped_bytes:
-            stripped_path = OUTPUT_DIR / "stylized.stripped.jpg"
-            stripped_path.write_bytes(stripped_bytes)
-            print(f"  Stripped:  {stripped_path}")
 
         if metadata_sig:
             sig_path = OUTPUT_DIR / "metadata.json.sig"

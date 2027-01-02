@@ -452,3 +452,29 @@ class TestRunDateConsistency:
 
         assert (tmp_path / "stylized.jpg").exists()
         assert not (tmp_path / "stylized.stripped.jpg").exists()
+
+    @pytest.mark.parametrize("strip", [True, False])
+    def test_repeated_dry_run_removes_only_variants_omitted_from_the_new_manifest(self, tmp_path, strip):
+        notes = tmp_path / "stylized.notes"
+        notes.write_text("keep me", encoding="utf-8")
+        with patch.object(main_mod, "OUTPUT_DIR", tmp_path):
+            with _Harness(["--dry-run", "--no-score"]):
+                main_mod.main()
+            assert (tmp_path / "stylized.progressive.jpg").is_file()
+            assert (tmp_path / "stylized.stripped.jpg").is_file()
+
+            flags = ["--dry-run", "--no-score", "--no-variants"]
+            if not strip:
+                flags.append("--no-strip")
+            with _Harness(flags):
+                main_mod.main()
+
+        manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+        assert [item["format"] for item in manifest["variants"]] == (
+            ["jpeg", "stripped-jpeg"] if strip else ["jpeg"]
+        )
+        expected = {"stylized.notes"}
+        if strip:
+            expected.add("stylized.stripped.jpg")
+        assert {p.name for p in tmp_path.glob("stylized.*") if p.name != "stylized.jpg"} == expected
+        assert notes.read_text(encoding="utf-8") == "keep me"
