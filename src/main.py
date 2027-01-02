@@ -795,10 +795,13 @@ def main():
             variant_path.write_bytes(published_variants[suffix])
             print(f"  Variant:   {variant_path}")
 
+        sig_path = OUTPUT_DIR / "metadata.json.sig"
         if metadata_sig:
-            sig_path = OUTPUT_DIR / "metadata.json.sig"
             sig_path.write_bytes(metadata_sig)
             print(f"  Signature: {sig_path}")
+        else:
+            # One left by an earlier run does not match this metadata.json.
+            sig_path.unlink(missing_ok=True)
         emit_metrics(
             args=args,
             metrics_path=metrics_path,

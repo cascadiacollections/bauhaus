@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlretrieve
+from zipfile import BadZipFile
 
 _ADAIN_BASE = "https://github.com/naoto0804/pytorch-AdaIN/releases/download/v0.0.0"
 _NIMA_BASE = "https://github.com/titu1994/neural-image-assessment/releases/download/v0.3"
@@ -177,7 +178,9 @@ def convert_nima(weights_dir: Path = WEIGHTS_DIR) -> None:
             with np.load(dest) as archive:
                 if str(archive[_SOURCE_SHA_KEY]) == source_sha:
                     return
-        except (OSError, ValueError, KeyError):
+        # A run killed while writing it leaves an empty or cut-short file, which
+        # NumPy reports as EOFError or BadZipFile, neither a kind of the others.
+        except (OSError, ValueError, KeyError, EOFError, BadZipFile):
             print(f"⚠ {NIMA_CONVERTED} is unreadable — reconverting", file=sys.stderr)
 
     print(f"Converting {NIMA_SOURCE} → {NIMA_CONVERTED}...")
