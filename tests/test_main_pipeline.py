@@ -478,3 +478,16 @@ class TestRunDateConsistency:
             expected.add("stylized.stripped.jpg")
         assert {p.name for p in tmp_path.glob("stylized.*") if p.name != "stylized.jpg"} == expected
         assert notes.read_text(encoding="utf-8") == "keep me"
+
+    def test_unsigned_dry_run_removes_the_previous_signature(self, tmp_path):
+        """A signature left from an earlier run does not match the new metadata."""
+        with patch.object(main_mod, "OUTPUT_DIR", tmp_path):
+            with _Harness(["--dry-run", "--no-score"], env={"GPG_KEY_ID": "DEADBEEF"}):
+                main_mod.main()
+            assert (tmp_path / "metadata.json.sig").is_file()
+
+            with _Harness(["--dry-run", "--no-score"]):
+                main_mod.main()
+
+        assert (tmp_path / "metadata.json").is_file()
+        assert not (tmp_path / "metadata.json.sig").exists()

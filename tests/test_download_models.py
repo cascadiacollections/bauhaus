@@ -235,6 +235,24 @@ class TestConvertNima:
         with np.load(tmp_path / dm.NIMA_CONVERTED) as archive:
             assert str(archive[dm._SOURCE_SHA_KEY]) == dm.sha256_file(source)
 
+    @pytest.mark.parametrize("keep", [0, 100, -30])
+    def test_a_cut_short_archive_is_rebuilt(self, tmp_path, monkeypatch, keep):
+        """A run killed while writing the .npz must not fail every run after it."""
+        import numpy as np
+
+        source = tmp_path / dm.NIMA_SOURCE
+        source.write_bytes(b"keras-weights")
+        dest = tmp_path / dm.NIMA_CONVERTED
+        self._archive(dest, dm.sha256_file(source))
+        dest.write_bytes(dest.read_bytes()[:keep])
+
+        monkeypatch.setattr(dm, "_keras_to_torch", lambda path: {"dense.bias": np.ones(10)})
+        dm.convert_nima(tmp_path)
+
+        with np.load(dest) as archive:
+            assert archive["dense.bias"].tolist() == [1.0] * 10
+            assert str(archive[dm._SOURCE_SHA_KEY]) == dm.sha256_file(source)
+
 
 def _unexpected_conversion(path):
     raise AssertionError("conversion ran despite an up-to-date archive")
